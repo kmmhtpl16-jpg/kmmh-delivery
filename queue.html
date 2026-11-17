@@ -459,9 +459,11 @@ function save(){
       if(_cloudSnap[b.id]!==j){ rows.push({id:b.id, status:b.status, created_at:b.createdAt, data:b}); js.push(j); }
     });
     if(rows.length){
-      return db.from('bookings').upsert(rows,{onConflict:'id'}).then(function(){
+      return db.from('bookings').upsert(rows,{onConflict:'id'}).then(function(res){
+        if(res && res.error){ console.warn('save',res.error); return false; }   // v3.1: error = ยังไม่ขึ้น (ไม่อัปสแนปช็อต รอบหน้าลองใหม่)
         rows.forEach(function(r,i){ _cloudSnap[r.id]=js[i]; });
-      },function(e){ console.warn('save',e); });
+        return syncBillsAfterSave(rows.map(function(r){ return r.id; }));
+      },function(e){ console.warn('save',e); return false; });
     }
   }
   return Promise.resolve();
@@ -614,6 +616,159 @@ async function loadCloud(){
 var QUEUE_CHAT='-5142584793';
 function sendTelegram(text,chat_id){
   try{ fetch(SB_URL+'/functions/v1/notify-telegram',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},body:JSON.stringify({text:text,chat_id:chat_id||null})}).catch(function(e){console.warn('tg',e);}); }catch(e){ console.warn('tg',e); }
+}
+/* ==================== ✏️ แก้เลขบิล (แอดมิน) — queue v3.1 · 17 พ.ย. 69 ====================
+   คุณหลิงสั่ง: แอดมินแก้เลขบิลได้เลยไม่ต้องรออนุมัติ แต่ต้องเตือนเข้า Telegram กลุ่ม "แจ้งเตือน : จองคิว & จัดส่ง" ทุกครั้ง
+   - แก้ผ่าน RPC queue_edit_bill ตัวเดียว: bookings + deliveries พร้อมกัน · กันเลขซ้ำ · ต่อท้าย data.billEditLog
+   - ห้ามแก้ผ่าน save() — ฐานข้อมูลล็อกช่องเลขบิลไว้ (trigger bookings_keep_renamed_bill) แก้ได้ทาง RPC นี้ทางเดียว
+   - แอดมิน = PIN แอดมินจัดส่ง หรือ PIN เจ้าของ — "ฐานข้อมูลตรวจเอง" ใน RPC (มีตัวนับกันเดา) ไม่เรียก login ไม่ออก session ใหม่
+     ใส่ PIN ทุกครั้งที่แก้ (ไม่จำ PIN ไว้ในจอ)
+   - เครื่องที่เปิดค้างแล้วบันทึกเลขเก่าทับ: ฐานข้อมูลคงเลขใหม่ไว้ + save() อ่านเลขกลับมาแก้ในจอ */
+/* หน้าต่าง PIN แอดมิน: submit(pin) → {done:true} ปิดหน้าต่าง · {err:'ข้อความ'} ค้างไว้ให้ใส่ใหม่ */
+function askAdminPin(submit){
+  return new Promise(function(resolve){
+    var bg=document.createElement('div'); bg.id='adminPinBox';
+    bg.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;font-family:inherit';
+    bg.innerHTML='<form style="background:#fff;border-radius:14px;padding:20px;width:min(320px,90vw);text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.3)">'
+      +'<div style="font-size:30px">🔑</div><div style="font-weight:800;font-size:17px;margin:4px 0 6px">PIN แอดมิน</div>'
+      +'<div style="font-size:13px;color:#555;margin-bottom:10px">แก้เลขบิลได้เฉพาะแอดมิน — ใส่ PIN แอดมินจัดส่ง หรือ PIN เจ้าของ</div>'
+      +'<input id="adminPinIn" type="password" inputmode="numeric" autocomplete="off" maxlength="4" style="width:100%;font-size:22px;text-align:center;letter-spacing:6px;padding:10px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+      +'<div id="adminPinErr" style="color:#b91c1c;font-size:13px;min-height:18px;margin:8px 0"></div>'
+      +'<button type="submit" style="width:100%;padding:11px;border:0;border-radius:10px;background:#0f766e;color:#fff;font-weight:800;font-size:15px">ตกลง แก้เลขบิล</button>'
+      +'<button type="button" id="adminPinCancel" style="width:100%;margin-top:8px;padding:9px;border:1px solid #ccc;border-radius:10px;background:#fff;font-size:14px">ยกเลิก</button>'
+      +'</form>';
+    document.body.appendChild(bg);
+    var inp=bg.querySelector('#adminPinIn'), err=bg.querySelector('#adminPinErr'), busy=false;
+    var done=function(v){ if(bg.parentNode) bg.parentNode.removeChild(bg); resolve(v); };
+    inp.addEventListener('input',function(){ inp.value=inp.value.replace(/[^0-9]/g,'').slice(0,4); err.textContent=''; });
+    bg.querySelector('#adminPinCancel').onclick=function(){ if(!busy) done(null); };
+    bg.querySelector('form').onsubmit=async function(e){
+      e.preventDefault();
+      if(busy) return;
+      var v=inp.value;
+      if(!/^[0-9]{4}$/.test(v)){ err.textContent='ใส่ PIN 4 หลัก'; return; }
+      busy=true; err.textContent='⏳ กำลังแก้เลขบิล...';
+      var r; try{ r=await submit(v); }catch(x){ r={err:'⚠️ ผิดพลาด ('+((x&&x.message)||x)+')'}; }
+      busy=false; inp.value=''; v='';
+      if(r && r.done) done(r);
+      else { err.textContent=(r&&r.err)||'⚠️ ลองใหม่'; inp.focus(); }
+    };
+    setTimeout(function(){ try{ inp.focus(); }catch(e){} },50);
+  });
+}
+function editBillErrText(res){
+  var m={
+    bad_bill:'เลขบิลใหม่ไม่ถูกรูปแบบ (3–40 ตัว ห้ามมีช่องว่างหรือเครื่องหมายแปลก ๆ)',
+    dup_booking:'เลขบิลใหม่นี้มีอยู่แล้วในคิวจอง (ใบที่ยังไม่ยกเลิก)',
+    dup_delivery:'เลขบิลใหม่นี้มีอยู่แล้วในแอปจัดส่ง',
+    stale:'มีคนแก้บิลนี้ไปก่อนแล้ว (ตอนนี้เป็น '+(res.current||'-')+') — หน้าจะโหลดข้อมูลใหม่ ลองอีกครั้ง',
+    same:'เลขใหม่เหมือนเลขเดิม',
+    cancelled:'บิลที่ยกเลิกแล้ว แก้เลขไม่ได้',
+    not_found:'ไม่พบบิลนี้ในระบบ',
+    shared_old:'เลขเดิมนี้มีใบจองมากกว่า 1 ใบ — แก้ด้วยปุ่มไม่ได้ (กันงานส่งไปผิดใบ) แจ้งคุณหลิง',
+    multi_delivery:'เลขเดิมนี้มีงานในแอปจัดส่งมากกว่า 1 รายการ — แก้ด้วยปุ่มไม่ได้ แจ้งคุณหลิง'
+  };
+  return '❌ แก้เลขบิลไม่สำเร็จ\n\n'+(m[res.error]||('ระบบตอบ: '+res.error));
+}
+/* ส่ง Telegram แล้วรอผล — ถือว่าถึงก็ต่อเมื่อ Telegram ตอบ ok และเป็นกลุ่มจองคิวจริง → คืนเลขข้อความ (0 = ไม่ถึง)
+   ลองซ้ำเฉพาะตอนที่ไม่ได้คำตอบ ok (ตอบ ok แล้วไม่ส่งซ้ำ) */
+async function sendTelegramChecked(text,chat_id){
+  for(var i=0;i<3;i++){
+    try{
+      var res=await fetch(SB_URL+'/functions/v1/notify-telegram',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},body:JSON.stringify({text:text,chat_id:chat_id,parse_mode:'HTML'})});
+      var j=await res.json().catch(function(){return {};});
+      if(j && j.ok===true && j.result && j.result.chat && String(j.result.chat.id)===String(chat_id)) return Number(j.result.message_id)||1;
+      console.warn('tg edit-bill',res.status,j&&j.description);
+    }catch(e){ console.warn('tg edit-bill',e); }
+    if(i<2) await new Promise(function(r){ setTimeout(r,800*(i+1)); });
+  }
+  return 0;
+}
+function thNow(ms){
+  try{ return new Date(ms||Date.now()).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'numeric',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}); }
+  catch(e){ return new Date(ms||Date.now()).toLocaleString('th-TH'); }
+}
+/* ใช้ผลจาก RPC (หรือค่าที่อ่านจากคลาวด์) แก้ใบในจอนี้ ให้ตรงกับคลาวด์ทันที */
+function applyBillFields(b,f){
+  b.bill=f.bill;
+  if(f.round!==undefined){ if(f.round===null && !('round' in b)) {} else b.round=f.round; }
+  if(f.baseBill!==undefined){ if(f.baseBill===null && !('baseBill' in b)) {} else b.baseBill=f.baseBill; }
+  if(Array.isArray(f.billEditLog)) b.billEditLog=f.billEditLog;
+}
+var _editBillBusy=false;
+async function editBillStart(id){
+  if(_editBillBusy) return;
+  var b=find(id); if(!b) return;
+  if(b.status==='cancel'){ alert('บิลที่ยกเลิกแล้ว แก้เลขไม่ได้'); return; }
+  if(!requireCloud()) return;
+  if(!(await ensureSession()) || !db){ alert('📶 ยังเชื่อมต่อระบบไม่ได้ ลองใหม่อีกครั้ง'); return; }
+  b=find(id); if(!b) return;
+  var oldBill=String(b.bill||'');
+  var nb=prompt('✏️ แก้เลขบิล (ไม่ต้องรออนุมัติ · ระบบแจ้ง Telegram กลุ่มจองคิวให้อัตโนมัติ)\n\nเลขเดิม: '+oldBill+'\nลูกค้า: '+(b.customer||'-')+'\n\nพิมพ์เลขบิลใหม่', oldBill);
+  if(nb===null) return;
+  nb=String(nb).trim().toUpperCase();
+  if(!nb || nb===oldBill.trim().toUpperCase()){ alert('ยังไม่ได้เปลี่ยนเลขบิล'); return; }
+  if(!confirm('ยืนยันเปลี่ยนเลขบิล\n\n'+oldBill+'  →  '+nb+'\nลูกค้า: '+(b.customer||'-')+'\n\nงานในแอปจัดส่งที่ใช้เลขเดิมจะเปลี่ยนตามด้วย\n(ขั้นต่อไปใส่ PIN แอดมิน)')) return;
+  _editBillBusy=true;
+  try{
+    if((await save())===false){ alert('⚠️ บันทึกข้อมูลที่ค้างในจอนี้ไม่สำเร็จ — เช็คเน็ตแล้วลองใหม่ (ยังไม่ได้แก้เลขบิล)'); return; }
+    b=find(id); if(!b) return;
+    var res=null;
+    var pinRes=await askAdminPin(async function(pin){
+      var r=await db.rpc('queue_edit_bill',{p_id:b.id,p_from:oldBill,p_to:nb,p_pin:pin});
+      pin=null;
+      if(r.error) return {err:'❌ ส่งไม่สำเร็จ ('+(r.error.message||r.error)+') เช็คเน็ตแล้วกดอีกครั้ง'};
+      var d=r.data||{};
+      if(d.error==='bad_pin') return {err:'❌ PIN ไม่ถูก (ต้องเป็น PIN แอดมินจัดส่ง หรือ PIN เจ้าของ)'};
+      if(d.error==='pin_locked') return {err: d.scope==='device' ? '⛔ เครื่องนี้ใส่ PIN ผิดหลายครั้ง พักไว้ 15 นาที'
+                                         : (d.scope==='day' ? '⛔ วันนี้ใส่ PIN ผิดเกินกำหนด ปุ่มนี้พักทั้งร้านถึงพรุ่งนี้ — แจ้งคุณหลิง'
+                                         : '⛔ มีการใส่ PIN ผิดหลายครั้ง ปุ่มนี้พักทั้งร้าน 15 นาที — แจ้งคุณหลิง')};
+      res=d; return {done:true};
+    });
+    if(!pinRes || !res) return;   // กดยกเลิก
+    if(!res.ok){ alert(editBillErrText(res)); if(res.error==='stale'){ await loadCloud(); } return; }
+    var who=res.by||'แอดมิน';
+    var clean=(_cloudSnap[b.id]===JSON.stringify(b));
+    applyBillFields(b,{bill:res.to, round:res.hasRound?res.round:undefined, baseBill:res.hasBase?res.baseBill:undefined, billEditLog:res.billEditLog});
+    if(!res.hasRound) delete b.round;
+    if(!res.hasBase) delete b.baseBill;
+    if(clean) _cloudSnap[b.id]=JSON.stringify(b);
+    try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
+    renderQueue();
+    if(document.getElementById('detailModal').classList.contains('show')) showDetail(b.id);
+    var msg='✏️ <b>แก้เลขบิล (หน้าจองคิว)</b>\n'
+      +'เลขเดิม: <b>'+escHtml(res.from||oldBill)+'</b>\n'
+      +'เลขใหม่: <b>'+escHtml(res.to)+'</b>\n'
+      +'ลูกค้า: '+escHtml(res.customer||b.customer||'-')+'\n'
+      +'ใครแก้: '+escHtml(who)+'\n'
+      +'เวลา: '+escHtml(thNow(res.at))
+      +(res.deliveries?('\nงานในแอปจัดส่งเปลี่ยนตาม '+res.deliveries+' รายการ'):'');
+    var sent=await sendTelegramChecked(msg,QUEUE_CHAT);
+    if(sent && res.rename_id){ try{ await db.rpc('queue_edit_bill_alerted',{p_rename_id:res.rename_id,p_message_id:sent}); }catch(e){ console.warn('alerted',e); } }
+    alert(sent ? ('✅ แก้เลขบิลแล้ว '+(res.from||oldBill)+' → '+res.to+'\nแจ้ง Telegram กลุ่มจองคิวแล้ว')
+               : ('✅ แก้เลขบิลแล้ว '+(res.from||oldBill)+' → '+res.to+'\n\n⚠️ แต่ส่งแจ้งเตือน Telegram ไม่สำเร็จ — กรุณาแจ้งในกลุ่ม "แจ้งเตือน : จองคิว & จัดส่ง" เองด้วย'));
+  } finally { _editBillBusy=false; }
+}
+/* หลังบันทึก: อ่านเลขบิลของใบที่เพิ่งส่งขึ้นกลับมา — ถ้าคลาวด์ถูกแก้เลขไปแล้ว (เครื่องนี้เปิดค้าง ถือเลขเก่า)
+   ฐานข้อมูลจะคงเลขใหม่ไว้ (trigger) → จอนี้ต้องเปลี่ยนตามให้ตรง ไม่งั้นโชว์เลขเก่าค้าง */
+async function syncBillsAfterSave(ids){
+  if(!db || !ids || !ids.length) return;
+  try{
+    var r=await db.from('bookings').select('id,bill:data->>bill,round:data->round,baseBill:data->baseBill,billEditLog:data->billEditLog').in('id',ids);
+    if(!r || r.error || !r.data) return;
+    var changed=false;
+    r.data.forEach(function(c){
+      var b=find(c.id); if(!b || c.bill==null) return;
+      var ll=Array.isArray(b.billEditLog)?b.billEditLog.length:0, cl=Array.isArray(c.billEditLog)?c.billEditLog.length:0;
+      if(String(b.bill)===String(c.bill) && ll===cl) return;
+      var clean=(_cloudSnap[b.id]===JSON.stringify(b));
+      applyBillFields(b,{bill:c.bill, round:c.round, baseBill:c.baseBill, billEditLog:c.billEditLog});
+      if(clean) _cloudSnap[b.id]=JSON.stringify(b);
+      changed=true;
+      console.warn('save: บิล '+b.id+' ถูกแก้เลขจากเครื่องอื่น → ใช้เลข '+c.bill);
+    });
+    if(changed){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} renderQueue(); }
+  }catch(e){ console.warn('syncBillsAfterSave',e); }
 }
 function haversine(a,b,c,d){
   var R=6371, dLat=(c-a)*Math.PI/180, dLng=(d-b)*Math.PI/180;
@@ -1155,18 +1310,19 @@ function card(b,showChk,together){
   var badge={booked:['b-booked','รอจัดส่ง'],delivering:['b-delivering','กำลังส่ง'],done:['b-done','ส่งสำเร็จ'],cancel:['b-cancel','ยกเลิก'],postponed:['b-post','เลื่อนส่ง'],onhold:['b-hold','ยังไม่มีกำหนดส่ง']}[b.status];
   var chk=showChk?('<input type="checkbox" id="chk_'+b.id+'"'+(tripMode?'':' checked')+' onclick="event.stopPropagation()" onchange="updateTripCount()" style="width:20px;height:20px;margin-top:2px;flex:none;accent-color:#16a34a">'):'';
   var h='<div class="q"'+(showChk?' style="display:flex;gap:10px;align-items:flex-start"':'')+'>'+chk+'<div style="flex:1"><div onclick="showDetail(\''+b.id+'\')" style="cursor:pointer"><div class="row1"><div>';
-  h+='<div class="bill">'+b.bill+'</div>'; if(b.type) h+='<div class="meta">🏷️ '+jobTypeLabel(b.type)+'</div>';
-  h+='<div class="meta">'+(b.customer||'-')+(b.phone?(' · ☎ '+b.phone):'')+'</div>';
+  h+='<div class="bill">'+escHtml(b.bill)+'</div>'; if(b.type) h+='<div class="meta">🏷️ '+jobTypeLabel(b.type)+'</div>';
+  h+='<div class="meta">'+escHtml(b.customer||'-')+(b.phone?(' · ☎ '+escHtml(b.phone)):'')+'</div>';
   var _cdd=b.newDate||b.deliveryDate; if(_cdd && b.status!=='done' && b.status!=='cancel') h+='<div class="meta" style="color:var(--blue);font-weight:600">📅 นัดส่ง '+fmtDate(_cdd)+(_cdd===todayStr()?' · วันนี้':'')+'</div>';
-  if(b.note) h+='<div class="meta">📝 '+b.note+'</div>';
+  if(b.note) h+='<div class="meta">📝 '+escHtml(b.note)+'</div>';
   h+='<div class="meta">📍 '+b.lat.toFixed(4)+', '+b.lng.toFixed(4)+'</div>';
   h+='<span class="dir">🧭 '+dirOf(b)+'</span>';
   var tags='<span class="badge '+badge[0]+'">'+badge[1]+'</span>';
   var _rn=billRound(b.bill); if(_rn>1) tags+='<span class="badge" style="background:#fff0eb;color:var(--orange)">🔁 รอบ '+_rn+'</span>';
+  if(Array.isArray(b.billEditLog) && b.billEditLog.length) tags+='<span class="badge" style="background:#eef2ff;color:#3730a3">✏️ แก้เลขบิลแล้ว</span>';
   if(together) tags+='<span class="tag-together">💡 ส่งด้วยกันได้</span>';
   if(b.tripId && b.status==='delivering') tags+='<span class="tag-trip">🧩 เที่ยวรวม</span>';
   h+='</div><div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">'+tags+'</div></div>';
-  if(b.cancelReason) h+='<div class="meta" style="color:var(--orange)">📌 '+b.cancelReason+'</div>';
+  if(b.cancelReason) h+='<div class="meta" style="color:var(--orange)">📌 '+escHtml(b.cancelReason)+'</div>';
   if(b.attach){ if(b.attach.type==='pdf') h+='<div class="filechip">📄 <a href="'+b.attach.data+'" target="_blank" style="color:#991b1b">'+(b.attach.name||'ไฟล์ PDF')+'</a></div>'; else h+='<img class="photo" src="'+b.attach.data+'">'; }
   else if(_attachMeta[b.id]){ /* บิลปิดแล้ว: ยังไม่โหลดไฟล์แนบเต็ม (ประหยัดเน็ต) */
     var _am=_attachMeta[b.id];
@@ -1200,10 +1356,16 @@ function showDetail(id){
   document.getElementById('detailModal').classList.add('show');
   function gmap(la,ln){ return 'https://www.google.com/maps?q='+la+','+ln; }
   var html='';
-  html+='<div style="font-weight:700;font-size:16px">'+b.bill+'</div>'; if(b.type) html+='<div class="meta">🏷️ '+jobTypeLabel(b.type)+'</div>';
-  html+='<div class="meta">'+(b.customer||'-')+(b.phone?(' &middot; &#9742; '+b.phone):'')+'</div>';
+  html+='<div style="font-weight:700;font-size:16px">'+escHtml(b.bill)+'</div>';
+  if(Array.isArray(b.billEditLog) && b.billEditLog.length){
+    var _le=b.billEditLog[b.billEditLog.length-1]||{};
+    html+='<div class="meta" style="color:#3730a3">✏️ แก้เลขบิลแล้ว (จาก '+escHtml(_le.from||'-')+(_le.at?(' · '+escHtml(thNow(_le.at))):'')+(_le.by?(' · '+escHtml(_le.by)):'')+')'+(b.billEditLog.length>1?(' · แก้ทั้งหมด '+b.billEditLog.length+' ครั้ง'):'')+'</div>';
+  }
+  if(b.status!=='cancel') html+='<div style="margin:6px 0 2px"><button class="btn btn-ghost btn-sm" style="color:#3730a3" data-id="'+escHtml(b.id)+'" onclick="editBillStart(this.getAttribute(\'data-id\'))">✏️ แก้เลขบิล (แอดมิน)</button></div>';
+  if(b.type) html+='<div class="meta">🏷️ '+jobTypeLabel(b.type)+'</div>';
+  html+='<div class="meta">'+escHtml(b.customer||'-')+(b.phone?(' &middot; &#9742; '+escHtml(b.phone)):'')+'</div>';
   var _ddd=b.newDate||b.deliveryDate; if(_ddd) html+='<div class="meta" style="color:var(--blue);font-weight:600">&#128197; นัดส่ง '+fmtDate(_ddd)+(_ddd===todayStr()?' &middot; วันนี้':'')+((b.status==='onhold')?'':'')+'</div>'; else if(b.status==='onhold') html+='<div class="meta" style="color:#5b21b6">&#9208;&#65039; ยังไม่มีกำหนดส่ง</div>';
-  if(b.note) html+='<div class="meta">&#128221; '+b.note+'</div>';
+  if(b.note) html+='<div class="meta">&#128221; '+escHtml(b.note)+'</div>';
   html+='<div class="meta">&#129517; ทิศ'+dirOf(b)+'</div>';
   html+='<div style="margin-top:8px;font-size:13px"><b>จุดที่จอง:</b> '+b.lat.toFixed(5)+', '+b.lng.toFixed(5)+' &middot; <a href="'+gmap(b.lat,b.lng)+'" target="_blank" style="color:#2563eb">เปิด Google Maps</a></div>';
   if(b.status==='done'&&b.drvLat!=null){
