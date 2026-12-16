@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ย้ายไฟล์แนบใบจอง — เจ้าของ</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
+<style>
+body{font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;background:#f5f5f4;margin:0;color:#1c1917}
+.wrap{max-width:720px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 2px}
+.sub{color:#78716c;font-size:13px;margin-bottom:12px}
+.card{background:#fff;border:1px solid #e7e5e4;border-radius:12px;padding:14px;margin-bottom:12px}
+.btn{display:block;width:100%;text-align:left;border:1px solid #d6d3d1;background:#fff;border-radius:10px;padding:10px 12px;font-size:15px;margin:8px 0;cursor:pointer}
+.btn b{display:block}
+.btn small{color:#78716c}
+.btn.blue{background:#2563eb;border-color:#2563eb;color:#fff}.btn.blue small{color:#dbeafe}
+.btn.red{border-color:#dc2626;color:#b91c1c}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+#cnt{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+#cnt div{background:#fafaf9;border-radius:8px;padding:8px 4px;font-size:12px;color:#57534e}
+#cnt b{display:block;font-size:20px;color:#1c1917}
+#log{white-space:pre-line;font-size:13px;max-height:45vh;overflow:auto;background:#fafaf9;border-radius:8px;padding:8px;min-height:40px}
+input[type=password]{width:100%;font-size:22px;text-align:center;letter-spacing:6px;padding:10px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box}
+.err{color:#b91c1c;font-size:13px;min-height:18px;margin:6px 0}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📎 ย้ายไฟล์แนบใบจองขึ้นถัง</h1>
+  <div class="sub">หน้าสำหรับเจ้าของเท่านั้น · ไม่จำการเข้าระบบในเครื่อง (ปิดหน้า = ต้องใส่ PIN ใหม่) · v1.1</div>
+
+  <form class="card" id="loginBox" autocomplete="off">
+    <b>ใส่ PIN เจ้าของ</b>
+    <div class="sub" style="margin:4px 0 8px">PIN พนักงานใช้หน้านี้ไม่ได้</div>
+    <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+    <div class="err" id="pinErr"></div>
+    <button class="btn blue" type="submit" id="pinBtn"><b>เข้าระบบ</b></button>
+  </form>
+
+  <div id="main" class="hide">
+    <div class="card">
+      <b>ตอนนี้ในระบบ</b> <a href="#" id="refresh" style="font-size:13px;margin-left:6px">นับใหม่</a>
+      <div id="cnt" style="margin-top:8px">
+        <div><b id="cMig">–</b>ยังไม่ย้าย<br>(รูปอยู่ในบิลอย่างเดียว)</div>
+        <div><b id="cBoth">–</b>ย้ายแล้ว<br>(มีทั้งในบิลและในถัง)</div>
+        <div><b id="cOnly">–</b>ลบรูปในบิลแล้ว<br>(อยู่ในถังอย่างเดียว)</div>
+      </div>
+    </div>
+    <div class="card">
+      <button class="btn" id="bBackup"><b>0) สำรองรูปลงเครื่องนี้ (ไฟล์ zip)</b><small>เก็บรูปทุกใบที่ยังอยู่ในบิลไว้ในเครื่อง ไม่แตะระบบ</small></button>
+      <button class="btn" id="bVerify"><b>0.5) ตรวจไฟล์สำรอง (เลือกไฟล์ zip ที่ได้)</b><small>หน้านี้เปิดไฟล์ zip ในเครื่องแล้วเช็กทุกรูป · ขั้น 2 ลบได้เฉพาะใบที่ตรวจผ่านตรงนี้</small></button>
+      <input type="file" id="zipIn" accept=".zip,application/zip" multiple class="hide">
+      <div id="bkState" class="sub" style="margin:0 0 4px">ยังไม่ได้ตรวจไฟล์สำรอง</div>
+      <button class="btn blue" id="bMig"><b>1) ย้ายรูปเก่าขึ้นถัง</b><small>ทำสำเนาขึ้นถังแล้วเช็กทุกไบต์ · ไม่ลบอะไร · กดซ้ำได้</small></button>
+      <button class="btn red" id="bStrip"><b>2) ลบรูปเดิมในบิล</b><small>ต้องให้ผู้ช่วย AI ขออนุมัติก่อน · ต้องผ่าน 0.5) ก่อน · ใบที่ไม่อยู่ใน zip ที่ตรวจแล้ว/ไฟล์ในถังไม่ตรง = ไม่ลบ</small></button>
+      <button class="btn" id="bRestore"><b>คืนรูปเข้าบิล (ถอยกลับ)</b><small>ใช้เมื่อต้องย้อนขั้น 2 เท่านั้น</small></button>
+    </div>
+    <div class="card"><b>ความคืบหน้า</b><div id="log">พร้อม</div></div>
+    <button class="btn" id="bOut"><b>ออกจากระบบ</b></button>
+  </div>
+</div>
+<script>
+'use strict';
+var SB_URL='https://hfystbdqjhftrlelmkjm.supabase.co';
+var SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhmeXN0YmRxamhmdHJsZWxta2ptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkxNTc3MDUsImV4cCI6MjA5NDczMzcwNX0.cyRCwh0G6ArSevhsKa6kmPnYhLRRJYrxhlH0ED_JJaE';
+var ATTACH_BUCKET='booking-attach';
+var db=null, busy=false, wake=null;
+var backedUp={};   // id -> sha256 ของรูปที่อยู่ในไฟล์ zip ที่เจ้าของเลือกให้ตรวจ (0.5) และเนื้อไฟล์ตรงแฮชจริง · ขั้น 2 ลบได้เฉพาะใบที่ตรงกับในนี้
+var MAX_ZIP=3800*1048576;   // zip แบบนี้ไม่ใช่ ZIP64 ต้องเล็กกว่า 4 GB
+function $(id){ return document.getElementById(id); }
+function say(t){ $('log').textContent=t; }
+
+/* ---------- เข้าระบบด้วย PIN เจ้าของ: session อยู่ในหน่วยความจำของหน้านี้เท่านั้น (ไม่เขียนลงเครื่อง) ---------- */
+function memClient(){
+  var mem={}, store={ getItem:function(k){ return Object.prototype.hasOwnProperty.call(mem,k)?mem[k]:null; }, setItem:function(k,v){ mem[k]=String(v); }, removeItem:function(k){ delete mem[k]; } };
+  return supabase.createClient(SB_URL, SB_KEY, { auth:{ persistSession:false, autoRefreshToken:true, detectSessionInUrl:false, storage:store, storageKey:'kmmh-attach-admin-'+Math.random().toString(36).slice(2) } });
+}
+async function login(pin){
+  var res, j;
+  try{ res=await fetch(SB_URL+'/functions/v1/login',{method:'POST',headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY},body:JSON.stringify({pin:pin})}); }
+  catch(e){ return '📶 เชื่อมต่อไม่ได้ เช็กเน็ตแล้วลองใหม่'; }
+  j=await res.json().catch(function(){ return {}; });
+  if(res.status===401) return '❌ PIN ไม่ถูกต้อง'+(j.attempts_left!=null?' (ลองได้อีก '+j.attempts_left+' ครั้ง)':'');
+  if(res.status===429) return '⛔ ใส่ผิดหลายครั้งเกินไป ลองใหม่ใน '+(j.retry_after_minutes||15)+' นาที';
+  if(!res.ok || !j.access_token) return '⚠️ เข้าระบบไม่สำเร็จ ('+(j.error||res.status)+')';
+  if(j.role!=='owner') return '❌ หน้านี้ใช้ PIN เจ้าของเท่านั้น';
+  var c=memClient(), r;
+  try{ r=await c.auth.setSession({access_token:j.access_token, refresh_token:j.refresh_token}); }catch(e){ r={error:e}; }
+  if(!r || r.error) return '⚠️ เข้าระบบไม่สำเร็จ (session)';
+  var o=await c.rpc('is_owner');   // ยืนยันกับฐานอีกชั้น ไม่เชื่อแค่ผลจาก login
+  if(o.error || o.data!==true){ try{ c.auth.stopAutoRefresh(); await c.auth.signOut({scope:'local'}); }catch(e){} return '❌ บัญชีนี้ไม่ใช่เจ้าของ'; }
+  db=c; return null;
+}
+async function logout(){
+  if(busy && !confirm('กำลังทำงานอยู่ ออกจากระบบจะหยุดกลางทาง (ใบที่ทำแล้วไม่เสีย) ออกเลยไหม?')) return;
+  var c=db; db=null;
+  try{ if(c){ c.auth.stopAutoRefresh(); await c.auth.signOut({scope:'local'}); } }catch(e){}
+  location.reload();
+}
+$('loginBox').onsubmit=async function(ev){
+  ev.preventDefault();
+  var v=$('pin').value.trim(); if(!/^[0-9]{4,6}$/.test(v)){ $('pinErr').textContent='ใส่ PIN 4–6 หลัก'; return; }
+  $('pinBtn').disabled=true; $('pinErr').textContent='กำลังเข้าระบบ…';
+  var e=await login(v);
+  $('pin').value=''; $('pinBtn').disabled=false;
+  if(e){ $('pinErr').textContent=e; return; }
+  $('loginBox').classList.add('hide'); $('main').classList.remove('hide');
+  counts();
+};
+
+/* ---------- ตัวช่วยไฟล์ (เหมือนหน้าจองคิว v3.2) ---------- */
+function attachPathOf(id, att){
+  var p=att&&att.path;
+  return (typeof p==='string' && /^[0-9]{13}\/[0-9a-f]{64}\.(jpg|pdf)$/.test(p) && p.indexOf(String(id)+'/')===0) ? p : null;
+}
+function _isAttData(s){ return typeof s==='string' && s.length<12000000 && /^data:(image\/(jpeg|png|webp|gif)|application\/pdf);base64,[A-Za-z0-9+\/=]+$/.test(s); }
+function _attMime(dataUrl){ var m=/^data:(image\/jpeg|application\/pdf);base64,/.exec(String(dataUrl||'')); return m?m[1]:null; }
+function _attBytes(dataUrl){ var bin=atob(String(dataUrl).split(',')[1]||''), u=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u; }
+async function _sha256Hex(bytes){ var h=await crypto.subtle.digest('SHA-256', bytes); return Array.prototype.map.call(new Uint8Array(h),function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }
+async function attachObjectSha(path){
+  var dl=await db.storage.from(ATTACH_BUCKET).download(path);
+  if(!dl || dl.error || !dl.data) throw ((dl&&dl.error)||new Error('ดาวน์โหลดไฟล์จากถังไม่ได้'));
+  return _sha256Hex(new Uint8Array(await dl.data.arrayBuffer()));
+}
+/* อัปขึ้นถัง (ไม่ทับ) แล้วดาวน์โหลดกลับมาเทียบเนื้อไฟล์ทุกครั้ง คืน path */
+async function uploadAttach(id, dataUrl){
+  var mime=_attMime(dataUrl); if(!mime) throw new Error('ชนิดไฟล์ไม่รองรับ');
+  var bytes=_attBytes(dataUrl), hash=await _sha256Hex(bytes);
+  var path=String(id)+'/'+hash+(mime==='application/pdf'?'.pdf':'.jpg');
+  var up=await db.storage.from(ATTACH_BUCKET).upload(path, new Blob([bytes],{type:mime}), {upsert:false, contentType:mime, cacheControl:'31536000'});
+  if(up && up.error){
+    var em=String(up.error.message||'')+' '+String(up.error.error||'')+' '+String(up.error.statusCode||'');
+    if(!/already exists|duplicate|409/i.test(em)) throw up.error;
+  }
+  if((await attachObjectSha(path))!==hash) throw new Error('ไฟล์ในถังไม่ตรงกับไฟล์นี้');
+  return path;
+}
+
+/* ---------- รายการใบ (ทีละ 200 ใบ ไม่ติดเพดาน API) ---------- */
+/* kind: migrate = มีรูปในบิล ยังไม่มี path · strip = มีทั้งคู่ · restore = มีแต่ path · hasdata = มีรูปในบิล (ใช้สำรอง) */
+async function listIds(kind){
+  var out=[], last='', PAGE=200;
+  for(var guard=0; ; guard++){
+    if(guard>=1000) throw new Error('รายการเกิน 200,000 ใบ หยุดก่อน');
+    var q=db.from('bookings').select('id').order('id',{ascending:true}).limit(PAGE);
+    if(last) q=q.gt('id', last);
+    if(kind==='migrate') q=q.not('data->attach->>data','is',null).is('data->attach->>path',null);
+    else if(kind==='strip') q=q.not('data->attach->>data','is',null).not('data->attach->>path','is',null);
+    else if(kind==='restore') q=q.not('data->attach->>path','is',null).is('data->attach->>data',null);
+    else q=q.not('data->attach->>data','is',null);
+    var r=await q; if(r.error) throw r.error;
+    var rows=r.data||[];
+    rows.forEach(function(x){ out.push(x.id); });
+    if(rows.length<PAGE) break;
+    last=rows[rows.length-1].id;
+  }
+  return out;
+}
+async function counts(){
+  if(!db) return;
+  try{
+    var a=await listIds('migrate'), b=await listIds('strip'), c=await listIds('restore');
+    $('cMig').textContent=a.length; $('cBoth').textContent=b.length; $('cOnly').textContent=c.length;
+  }catch(e){ say('นับไม่สำเร็จ: '+((e&&e.message)||e)); }
+}
+$('refresh').onclick=function(ev){ ev.preventDefault(); if(!busy) counts(); };
+
+/* ---------- ตัววนทีละใบ ---------- */
+function setBusy(v){
+  busy=v; ['bBackup','bVerify','bMig','bStrip','bRestore'].forEach(function(id){ $(id).disabled=v; });
+  if(v){ try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').then(function(w){ wake=w; }).catch(function(){}); }catch(e){} }
+  else { try{ if(wake) wake.release(); }catch(e){} wake=null; }
+}
+window.addEventListener('beforeunload', function(e){ if(busy){ e.preventDefault(); e.returnValue=''; } });
+/* หน้าถูกพักไว้ในแคชย้อนกลับของเบราว์เซอร์ (bfcache): หยุดต่ออายุ session · กลับมาหน้านี้ = โหลดใหม่ ต้องใส่ PIN ใหม่ */
+window.addEventListener('pagehide', function(){ try{ if(db) db.auth.stopAutoRefresh(); }catch(e){} });
+window.addEventListener('pageshow', function(e){ if(e.persisted){ db=null; location.reload(); } });
+async function readAtt(id){
+  var r=await db.from('bookings').select('att:data->attach').eq('id',id).maybeSingle();
+  if(r.error) throw r.error;
+  return (r.data&&r.data.att)||null;
+}
+async function run(kind, label, one){
+  if(busy || !db) return;
+  setBusy(true);
+  var ok=0, skip=0, fail=[];
+  try{
+    var ids=await listIds(kind);
+    for(var i=0;i<ids.length;i++){
+      if(!db) throw new Error('ออกจากระบบแล้ว');
+      var id=ids[i];
+      say(label+' '+(i+1)+'/'+ids.length+' · สำเร็จ '+ok+' · ข้าม '+skip+' · ไม่สำเร็จ '+fail.length+'\nเปิดหน้านี้ค้างไว้ อย่าปิด/อย่าให้เครื่องพัก');
+      try{
+        var res=await one(id, await readAtt(id));
+        if(res==='ok') ok++; else if(res==='already'||res==='skip') skip++; else throw new Error(String(res));
+      }catch(e){ fail.push(id+': '+((e&&e.message)||e)); console.warn(kind,id,e); }
+    }
+    var left=(await listIds(kind)).length;
+    say(label+' จบรอบ · ทั้งหมด '+ids.length+' · สำเร็จ '+ok+' · ข้าม '+skip+' · ไม่สำเร็จ '+fail.length
+      +' · เหลือที่ยังต้องทำ '+left+(left?'\n(กดปุ่มเดิมซ้ำได้ ใบที่ทำแล้วจะข้าม)':' ✅')+(fail.length?('\n'+fail.slice(0,50).join('\n')):''));
+  }catch(e){ say('หยุด: '+((e&&e.message)||e)+'\n(สำเร็จไปแล้ว '+ok+' ใบ ไม่เสีย กดซ้ำได้)'); }
+  setBusy(false);
+  counts();
+}
+
+/* 1) ย้าย: อัปขึ้นถัง → ดาวน์โหลดกลับเทียบแฮช → ฐานตรวจแฮช/ขนาดซ้ำแล้วผูก path · ไม่ลบรูปเดิม */
+$('bMig').onclick=function(){
+  run('migrate','กำลังย้าย', async function(id, att){
+    if(!att || !att.data || att.path) return 'skip';
+    if(!_isAttData(att.data) || !_attMime(att.data)) return 'ไฟล์ในบิลเสีย/ไม่ใช่ jpg-pdf (ข้าม ไม่แตะ)';
+    var path=await uploadAttach(id, att.data);
+    var s=await db.rpc('booking_attach_set_path',{p_id:id, p_path:path});
+    if(s.error) throw s.error;
+    return s.data;
+  });
+};
+/* 2) ลบรูปเดิม: ดาวน์โหลดไฟล์จากถัง เทียบแฮชกับชื่อไฟล์และรูปในบิล → ฐานล็อกแถว ตรวจซ้ำ แล้วค่อยลบ */
+$('bStrip').onclick=function(){
+  if(!Object.keys(backedUp).length){ alert('ยังไม่ได้ตรวจไฟล์สำรอง\nกด "0) สำรอง" แล้ว "0.5) ตรวจไฟล์สำรอง" เลือกไฟล์ zip ที่ได้ ให้ผ่านก่อน แล้วค่อยกดขั้น 2'); return; }
+  if(!confirm('ลบรูปเดิมที่ฝังในบิล (เหลือไฟล์ในถังอย่างเดียว)\n\nทำเมื่อผู้ช่วย AI ขออนุมัติและคุณหลิงกดอนุมัติแล้วเท่านั้น\nลบเฉพาะใบที่อยู่ในไฟล์ zip ที่ตรวจผ่านแล้ว ('+Object.keys(backedUp).length+' ใบ)\n\nตรวจทีละใบ: ไฟล์ในถังต้องตรงกับรูปในบิลทุกไบต์ ใบไหนไม่ตรง = ไม่ลบ\nทำต่อไหม?')) return;
+  run('strip','กำลังตรวจแล้วลบ', async function(id, att){
+    if(!att || !att.data) return 'already';
+    var path=attachPathOf(id, att);
+    if(!path) return 'path ในบิลผิดรูปแบบ (ไม่ลบ)';
+    if(!_isAttData(att.data) || !_attMime(att.data)) return 'รูปในบิลเสีย (ไม่ลบ)';
+    var inBill=await _sha256Hex(_attBytes(att.data));
+    if(backedUp[id]!==inBill) return 'ใบนี้ไม่อยู่ในไฟล์สำรองที่ตรวจแล้ว (ไม่ลบ)';
+    var inBucket=await attachObjectSha(path);
+    if(inBucket!==inBill || path.indexOf('/'+inBill+'.')<0) return 'ไฟล์ในถังไม่ตรงรูปในบิล (ไม่ลบ)';
+    var s=await db.rpc('booking_attach_strip',{p_id:id, p_path:path, p_checked_sha:inBucket});
+    if(s.error) throw s.error;
+    return s.data;
+  });
+};
+/* ถอยกลับ: ดาวน์โหลดจากถัง → ใส่กลับเข้าบิล (ฐานตรวจแฮชทุกใบ) */
+$('bRestore').onclick=function(){
+  if(!confirm('คืนรูปเข้าบิล = ใส่รูปจากถังกลับเข้าในบิลทุกใบที่มีแต่ไฟล์ในถัง (ตารางจะใหญ่ขึ้นเท่าเดิม)\nใช้เมื่อต้องถอยกลับเท่านั้น — ทำต่อไหม?')) return;
+  run('restore','กำลังคืน', async function(id, att){
+    var path=attachPathOf(id, att);
+    if(!path || att.data) return 'skip';
+    var dl=await db.storage.from(ATTACH_BUCKET).download(path);
+    if(dl.error || !dl.data) throw (dl.error||new Error('ดาวน์โหลดไม่ได้'));
+    var u8=new Uint8Array(await dl.data.arrayBuffer()), bin='';
+    for(var k=0;k<u8.length;k+=8192) bin+=String.fromCharCode.apply(null, u8.subarray(k,k+8192));
+    var dataUrl='data:'+(/\.pdf$/.test(path)?'application/pdf':'image/jpeg')+';base64,'+btoa(bin);
+    var s=await db.rpc('booking_attach_restore',{p_id:id, p_data:dataUrl});
+    if(s.error) throw s.error;
+    return s.data;
+  });
+};
+
+/* 0) สำรอง: รวมรูปทุกใบที่ยังอยู่ในบิลเป็น zip (แบบไม่บีบอัด) + รายการ manifest.csv แล้วดาวน์โหลดลงเครื่องนี้ */
+var CRC=(function(){ var t=new Uint32Array(256); for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); t[n]=c>>>0; } return t; })();
+function crc32(u8){ var c=0xFFFFFFFF; for(var i=0;i<u8.length;i++) c=CRC[(c^u8[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function makeZip(files){   // files: [{name, bytes}] · ชื่อเป็น ASCII เท่านั้น
+  var enc=new TextEncoder(), parts=[], central=[], off=0;
+  files.forEach(function(f){
+    var nm=enc.encode(f.name), crc=crc32(f.bytes), sz=f.bytes.length;
+    var h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0,true); h.setUint16(8,0,true);
+    h.setUint16(10,0,true); h.setUint16(12,0x21,true); h.setUint32(14,crc,true); h.setUint32(18,sz,true); h.setUint32(22,sz,true);
+    h.setUint16(26,nm.length,true); h.setUint16(28,0,true);
+    parts.push(new Uint8Array(h.buffer), nm, f.bytes);
+    var c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true); c.setUint16(4,20,true); c.setUint16(6,20,true); c.setUint16(8,0,true); c.setUint16(10,0,true);
+    c.setUint16(12,0,true); c.setUint16(14,0x21,true); c.setUint32(16,crc,true); c.setUint32(20,sz,true); c.setUint32(24,sz,true);
+    c.setUint16(28,nm.length,true); c.setUint16(30,0,true); c.setUint16(32,0,true); c.setUint16(34,0,true); c.setUint16(36,0,true);
+    c.setUint32(38,0,true); c.setUint32(42,off,true);
+    central.push(new Uint8Array(c.buffer), nm);
+    off+=30+nm.length+sz;
+  });
+  var csz=central.reduce(function(s,x){ return s+x.length; },0);
+  var e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true); e.setUint16(8,files.length,true); e.setUint16(10,files.length,true);
+  e.setUint32(12,csz,true); e.setUint32(16,off,true); e.setUint16(20,0,true);
+  return new Blob(parts.concat(central,[new Uint8Array(e.buffer)]),{type:'application/zip'});
+}
+$('bBackup').onclick=async function(){
+  if(busy || !db) return;
+  setBusy(true);
+  var files=[], rows=['id,file,sha256,bytes,has_path'], bad=[], total=0, got={};
+  try{
+    var ids=await listIds('hasdata');
+    if(ids.length>65000) throw new Error('เกิน 65,000 ใบ ต้องแบ่งสำรอง');
+    for(var i=0;i<ids.length;i++){
+      var id=ids[i];
+      say('กำลังสำรอง '+(i+1)+'/'+ids.length+'\nเปิดหน้านี้ค้างไว้');
+      try{
+        if(!/^[0-9]{13}$/.test(String(id))){ bad.push(String(id).slice(0,40)+': เลขใบจองผิดรูปแบบ (ไม่ได้สำรอง)'); continue; }
+        var att=await readAtt(id);
+        if(!att || !_isAttData(att.data) || !_attMime(att.data)){ bad.push(id+': รูปในบิลเสีย/ไม่ใช่ jpg-pdf (ไม่ได้สำรอง)'); continue; }
+        var bytes=_attBytes(att.data), sha=await _sha256Hex(bytes);
+        var fn=id+'/'+sha+(_attMime(att.data)==='application/pdf'?'.pdf':'.jpg');
+        total+=bytes.length+30+46+2*fn.length;
+        if(total>MAX_ZIP){ var big=new Error('ไฟล์รวมใหญ่เกิน 3.8 GB ต้องแบ่งสำรอง (ยังไม่ได้ดาวน์โหลดอะไร)'); big.big=true; throw big; }
+        files.push({name:fn, bytes:bytes}); got[id]=sha;
+        rows.push([id,fn,sha,bytes.length,att.path?'1':'0'].join(','));
+      }catch(e){ if(e&&e.big) throw e; bad.push(id+': '+((e&&e.message)||e)); }
+    }
+    files.push({name:'manifest.csv', bytes:new TextEncoder().encode(rows.join('\n')+'\n')});
+    var blob=makeZip(files), a=document.createElement('a'), d=new Date();
+    var stamp=d.getFullYear()+('0'+(d.getMonth()+1)).slice(-2)+('0'+d.getDate()).slice(-2)+'-'+('0'+d.getHours()).slice(-2)+('0'+d.getMinutes()).slice(-2);
+    a.href=URL.createObjectURL(blob); a.download='booking-attach-backup-'+stamp+'.zip';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 60000);
+    say((bad.length?'⚠️ สำรองไม่ครบ':'✅ สำรองครบ')+' · '+(files.length-1)+'/'+ids.length+' ไฟล์ · '+(blob.size/1048576).toFixed(1)+' MB · ชื่อไฟล์ '+a.download
+      +'\nเก็บไฟล์นี้ไว้ในเครื่อง (โฟลเดอร์ Downloads) · หน้าเว็บรู้ไม่ได้ว่าบันทึกสำเร็จ → กด 0.5) เลือกไฟล์นี้ให้ตรวจ'+(bad.length?('\nไม่ได้สำรอง '+bad.length+' ใบ:\n'+bad.slice(0,50).join('\n')):''));
+  }catch(e){ say('สำรองไม่สำเร็จ: '+((e&&e.message)||e)); }
+  setBusy(false);
+};
+/* 0.5) ตรวจไฟล์สำรอง: อ่าน zip ที่เจ้าของเลือกจากเครื่อง · ทุกไฟล์ชื่อ <id 13 หลัก>/<sha256>.jpg|pdf ต้องมีเนื้อไฟล์ตรง sha256 และ CRC
+   ผลแทนที่รายการเดิมทั้งหมด (ไม่สะสมจากรอบก่อน) · zip ผิดรูปแบบ = ไม่รับทั้งหมด · รูปที่ CRC/แฮชไม่ตรง = ใบนั้นไม่ผ่าน (ไม่ลบใบนั้น)
+   เลือกหลายไฟล์พร้อมกันได้ (กรณีแบ่งสำรอง) · ใบเดียวกันมีรูปต่างกัน = ไม่รับทั้งหมด */
+/* อ่าน zip แบบเข้มงวด (ไม่บีบอัด · ไม่มี extra/comment · ไฟล์ติดกัน · สารบัญ/EOCD อยู่ตำแหน่งพอดี · ชื่อ local = central · ชื่อซ้ำ = ไม่รับ)
+   ผู้เรียกยังสร้าง zip ใหม่ด้วย makeZip แล้วเทียบทุกไบต์กับไฟล์ที่เลือก → ช่องที่ตรงนี้ไม่ได้ตรวจ (เวอร์ชัน วันที่ ฯลฯ) ก็ต้องตรงด้วย */
+function readZipEntries(u8){
+  var L=u8.length, dv=new DataView(u8.buffer,u8.byteOffset,L), dec=new TextDecoder('utf-8',{fatal:true});
+  function need(c,msg){ if(!c) throw new Error('zip ไม่ใช่แบบที่หน้านี้สร้าง ('+msg+')'); }
+  need(L>=22,'สั้นเกิน');
+  var e=L-22;
+  need(dv.getUint32(e,true)===0x06054b50,'ท้ายไฟล์');
+  var n=dv.getUint16(e+10,true), cdSize=dv.getUint32(e+12,true), cdOff=dv.getUint32(e+16,true);
+  need(dv.getUint16(e+4,true)===0 && dv.getUint16(e+6,true)===0 && dv.getUint16(e+8,true)===n && dv.getUint16(e+20,true)===0,'EOCD');
+  need(cdOff+cdSize===e,'ตำแหน่งสารบัญ');
+  var out=[], names={}, p=cdOff, expLo=0;
+  for(var k=0;k<n;k++){
+    need(p+46<=e && dv.getUint32(p,true)===0x02014b50,'สารบัญ '+k);
+    var flags=dv.getUint16(p+8,true), method=dv.getUint16(p+10,true), crc=dv.getUint32(p+16,true), csz=dv.getUint32(p+20,true), usz=dv.getUint32(p+24,true);
+    var nl=dv.getUint16(p+28,true), xl=dv.getUint16(p+30,true), cl=dv.getUint16(p+32,true), lo=dv.getUint32(p+42,true);
+    need(flags===0 && method===0 && csz===usz && xl===0 && cl===0 && nl>0 && p+46+nl<=e,'สารบัญ '+k);
+    need(dv.getUint16(p+34,true)===0 && dv.getUint16(p+36,true)===0 && dv.getUint32(p+38,true)===0,'สารบัญ '+k);
+    var nameB=u8.subarray(p+46,p+46+nl), name;
+    try{ name=dec.decode(nameB); }catch(x){ need(false,'ชื่อไฟล์'); }
+    need(!Object.prototype.hasOwnProperty.call(names,name),'ชื่อไฟล์ซ้ำ '+name.slice(0,80)); names[name]=1;
+    need(lo===expLo && lo+30+nl+csz<=cdOff,'ตำแหน่งไฟล์ '+k);
+    need(dv.getUint32(lo,true)===0x04034b50 && dv.getUint16(lo+6,true)===0 && dv.getUint16(lo+8,true)===0,'หัวไฟล์ '+k);
+    need(dv.getUint32(lo+14,true)===crc && dv.getUint32(lo+18,true)===csz && dv.getUint32(lo+22,true)===usz,'หัวไฟล์ '+k);
+    need(dv.getUint16(lo+26,true)===nl && dv.getUint16(lo+28,true)===0,'หัวไฟล์ '+k);
+    for(var b=0;b<nl;b++) need(u8[lo+30+b]===nameB[b],'ชื่อในหัวไฟล์ '+k);
+    var start=lo+30+nl;
+    out.push({name:name, crc:crc, data:u8.subarray(start,start+csz)});
+    expLo=start+csz; p+=46+nl;
+  }
+  need(expLo===cdOff && p===e,'มีข้อมูลเกิน/ขาด');
+  return out;
+}
+$('bVerify').onclick=function(){ if(!busy && db){ $('zipIn').value=''; $('zipIn').click(); } };
+$('zipIn').onchange=async function(){
+  var fl=Array.prototype.slice.call(this.files||[]); if(!fl.length || busy) return;
+  setBusy(true);
+  var ok={}, bad=[], seen=0;
+  try{
+    for(var f=0;f<fl.length;f++){
+      var u8=new Uint8Array(await fl[f].arrayBuffer()), ents=readZipEntries(u8);
+      // สร้าง zip ใหม่จากไฟล์ที่อ่านได้ด้วย makeZip แล้วเทียบทุกไบต์ (ทุกช่อง header/เวอร์ชัน/วันที่ ต้องเหมือนที่หน้านี้สร้างเป๊ะ)
+      var canon=new Uint8Array(await makeZip(ents.map(function(x){ return {name:x.name, bytes:x.data}; })).arrayBuffer());
+      if(canon.length!==u8.length) throw new Error('zip ไม่ใช่แบบที่หน้านี้สร้าง ('+fl[f].name+')');
+      for(var q=0;q<u8.length;q++){ if(canon[q]!==u8[q]) throw new Error('zip ไม่ใช่แบบที่หน้านี้สร้าง ('+fl[f].name+')'); }
+      for(var i=0;i<ents.length;i++){
+        var en=ents[i], m=/^([0-9]{13})\/([0-9a-f]{64})\.(jpg|pdf)$/.exec(en.name);
+        if(!m){ if(en.name!=='manifest.csv') bad.push(en.name.slice(0,80)+': ชื่อไฟล์ไม่ใช่แบบที่หน้านี้สร้าง'); continue; }
+        seen++;
+        say('กำลังตรวจไฟล์สำรอง '+fl[f].name+' · '+(i+1)+'/'+ents.length);
+        if(crc32(en.data)!==en.crc){ bad.push(en.name+': CRC ไม่ตรง (ไฟล์เสีย)'); continue; }
+        if((await _sha256Hex(en.data))!==m[2]){ bad.push(en.name+': เนื้อไฟล์ไม่ตรงแฮช'); continue; }
+        if(Object.prototype.hasOwnProperty.call(ok,m[1]) && ok[m[1]]!==m[2]) throw new Error('ใบ '+m[1]+' มีรูปมากกว่า 1 แบบในไฟล์สำรอง (ไม่รับ)');
+        ok[m[1]]=m[2];
+      }
+    }
+    backedUp=ok;
+    var n=Object.keys(ok).length;
+    $('bkState').textContent=(bad.length?'⚠️ ':'✅ ')+'ตรวจไฟล์สำรองแล้ว: ผ่าน '+n+' ใบ'+(bad.length?(' · ไม่ผ่าน '+bad.length):'');
+    say('ตรวจไฟล์สำรองเสร็จ · ไฟล์รูปใน zip '+seen+' · ผ่าน '+n+' ใบ · ไม่ผ่าน '+bad.length
+      +'\nขั้น 2 จะลบได้เฉพาะ '+n+' ใบที่ผ่าน และรูปในบิลต้องยังตรงกับใน zip'+(bad.length?('\n'+bad.slice(0,50).join('\n')):''));
+  }catch(e){ backedUp={}; $('bkState').textContent='❌ ตรวจไฟล์สำรองไม่ผ่าน'; say('ตรวจไฟล์สำรองไม่ผ่าน: '+((e&&e.message)||e)); }
+  setBusy(false);
+};
+$('bOut').onclick=logout;
+</script>
+</body>
+</html>
