@@ -92,7 +92,7 @@
     <button onclick="location.href='index.html'" title="กลับแอปหลัก" style="flex:none;background:transparent;color:var(--t1);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer">←</button>
     <div style="flex:1;min-width:0">
       <h1>🚚 ระบบจองคิวส่งสินค้า</h1>
-      <div class="sub">เชื่อมระบบจริง · ซิงค์ทุกเครื่อง · v3.0 · 🔔 จองคิว</div>
+      <div class="sub">เชื่อมระบบจริง · ซิงค์ทุกเครื่อง · v3.2 · 🔔 จองคิว</div>
     </div>
     <button onclick="go('Book')" style="flex:none;background:#fff0eb;color:#c94f1e;border:1px solid #c94f1e;border-radius:9px;padding:9px 12px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap">+ จองคิว</button>
   </div>
@@ -460,6 +460,7 @@ function save(){
     });
     if(rows.length){
       return db.from('bookings').upsert(rows,{onConflict:'id'}).then(function(res){
+        if(res && res.error && /attach_path_invalid/.test(String(res.error.message||''))) return _saveRowsOneByOne(rows, js);   // r5: ไฟล์แนบใบใดใบหนึ่งถูกฐานปฏิเสธ → ส่งแยกทีละใบ ใบอื่นไม่ติดไปด้วย
         if(res && res.error){ console.warn('save',res.error); return false; }   // v3.1: error = ยังไม่ขึ้น (ไม่อัปสแนปช็อต รอบหน้าลองใหม่)
         rows.forEach(function(r,i){ _cloudSnap[r.id]=js[i]; });
         return syncBillsAfterSave(rows.map(function(r){ return r.id; }));
@@ -467,6 +468,20 @@ function save(){
     }
   }
   return Promise.resolve();
+}
+
+// r5: ส่งทีละใบ — ใบที่ไฟล์แนบถูกฐานปฏิเสธ (ไม่มีไฟล์ในถัง/ชื่อไม่ตรงใบ) แจ้งให้เห็นชัด ไม่เงียบ ข้อมูลยังอยู่ในเครื่อง
+async function _saveRowsOneByOne(rows, js){
+  var okIds=[], bad=[];
+  for(var i=0;i<rows.length;i++){
+    try{
+      var r=await db.from('bookings').upsert([rows[i]],{onConflict:'id'});
+      if(r && r.error){ if(/attach_path_invalid/.test(String(r.error.message||''))) bad.push(rows[i].data && rows[i].data.bill || rows[i].id); else console.warn('save',r.error); continue; }
+      _cloudSnap[rows[i].id]=js[i]; okIds.push(rows[i].id);
+    }catch(e){ console.warn('save',e); }
+  }
+  if(bad.length) alert('⚠️ บันทึกบิล '+bad.join(', ')+' ขึ้นระบบไม่สำเร็จ เพราะไฟล์แนบไม่อยู่ในระบบ\nข้อมูลยังอยู่ในเครื่องนี้ — ห้ามล้างเครื่อง แจ้งแอดมิน');
+  return okIds.length ? syncBillsAfterSave(okIds) : false;
 }
 
 // ==================== ลิงก์ติดตามสำหรับลูกค้า (ส่งได้ตั้งแต่ตอนจอง) ====================
@@ -556,7 +571,91 @@ async function loadAttach(id,ev){
   var btn=ev&&ev.target; if(btn){ btn.disabled=true; btn.textContent='⏳ กำลังโหลด…'; }
   await hydrateAttach(id);
   renderQueue();
-  if(document.getElementById('detailModal').classList.contains('show')) showDetail(id);
+  var _b=find(id);
+  // v3.2: ไฟล์แนบแบบใหม่อยู่ในถัง → เปิดหน้ารายละเอียด (ขอลิงก์ชั่วคราวแล้วโชว์รูปเต็ม/ปุ่มเปิด PDF ที่นั่น)
+  if(document.getElementById('detailModal').classList.contains('show') || (_b && _b.attach && attachPathOf(_b))) showDetail(id);
+}
+/* ==================== 📎 ไฟล์แนบใบจองเก็บในถัง Storage (queue v3.2 · 16 ธ.ค. 69) ====================
+   เดิม: รูป/PDF ฝังเป็น data URL ใน bookings.data.attach → ตาราง 83MB (รูป 68MB) โหลดช้าจน statement timeout
+   ใหม่: อัปขึ้นถังส่วนตัว 'booking-attach' ชื่อไฟล์ = <id ใบจอง>/<sha256 ของไฟล์>.jpg|pdf
+         ในบิลเก็บแค่ {type,name,thumb,path} · เปิดดูด้วยลิงก์ชั่วคราว (createSignedUrl) เท่านั้น
+   ใบจองเก่ายังเป็น data URL ได้ (แสดงแบบเดิม) จนกว่าจะย้าย (?attach=migrate) · อัปไม่ขึ้น = ฝังแบบเดิม ไม่ให้จองติด */
+var ATTACH_BUCKET='booking-attach';
+var _attachUrl={}, _attachUrlBusy={}, _attachUrlFail={};   // path -> {url,exp} / กำลังขอ / ขอไม่สำเร็จ
+var _detailId=null;
+function attachPathOf(b){
+  var p=b&&b.attach&&b.attach.path;
+  return (typeof p==='string' && /^[0-9]{13}\/[0-9a-f]{64}\.(jpg|pdf)$/.test(p) && p.indexOf(String(b.id)+'/')===0) ? p : null;
+}
+function _isAttData(s){ return typeof s==='string' && s.length<12000000 && /^data:(image\/(jpeg|png|webp|gif)|application\/pdf);base64,[A-Za-z0-9+\/=]+$/.test(s); }
+function _attMime(dataUrl){ var m=/^data:(image\/jpeg|application\/pdf);base64,/.exec(String(dataUrl||'')); return m?m[1]:null; }
+function _attBytes(dataUrl){ var bin=atob(String(dataUrl).split(',')[1]||''), u=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u; }
+async function _sha256Hex(bytes){ var h=await crypto.subtle.digest('SHA-256', bytes); return Array.prototype.map.call(new Uint8Array(h),function(x){ return ('0'+x.toString(16)).slice(-2); }).join(''); }
+/* อัปไฟล์ขึ้นถัง (ไม่ทับของเดิม · ชื่อตามเนื้อไฟล์ → มีอยู่แล้ว = ไฟล์เดียวกัน) คืน path */
+async function uploadAttach(id, dataUrl){
+  var mime=_attMime(dataUrl); if(!mime) throw new Error('ชนิดไฟล์ไม่รองรับ');
+  if(!db) throw new Error('ยังไม่เชื่อมระบบ');
+  if(!(window.crypto&&crypto.subtle)) throw new Error('เครื่องนี้คำนวณแฮชไม่ได้');
+  var bytes=_attBytes(dataUrl), hash=await _sha256Hex(bytes);
+  var path=String(id)+'/'+hash+(mime==='application/pdf'?'.pdf':'.jpg');
+  var up=await db.storage.from(ATTACH_BUCKET).upload(path, new Blob([bytes],{type:mime}), {upsert:false, contentType:mime, cacheControl:'31536000'});
+  if(up && up.error){
+    var em=String(up.error.message||'')+' '+String(up.error.error||'')+' '+String(up.error.statusCode||'');
+    if(!/already exists|duplicate|409/i.test(em)) throw up.error;
+  }
+  // r3: อัปใหม่หรือมีไฟล์ชื่อนี้อยู่แล้ว → ดาวน์โหลดกลับมาเทียบเนื้อไฟล์ทุกครั้ง (ไม่เชื่อแค่ชื่อ/ผลอัป) ไม่ตรง = ใช้แบบฝังเดิม
+  if((await attachObjectSha(path))!==hash) throw new Error('ไฟล์ในถังไม่ตรงกับไฟล์นี้');
+  return path;
+}
+/* ดาวน์โหลดไฟล์จากถังแล้วคืนแฮช sha256 ของเนื้อไฟล์ */
+async function attachObjectSha(path){
+  var dl=await db.storage.from(ATTACH_BUCKET).download(path);
+  if(!dl || dl.error || !dl.data) throw ((dl&&dl.error)||new Error('ดาวน์โหลดไฟล์จากถังไม่ได้'));
+  return _sha256Hex(new Uint8Array(await dl.data.arrayBuffer()));
+}
+async function attachSignedUrl(path){
+  var c=_attachUrl[path]; if(c && c.exp>Date.now()+60000) return c.url;
+  var r=await db.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
+  if(!r || r.error || !r.data || !r.data.signedUrl) throw ((r&&r.error)||new Error('ขอลิงก์ไม่สำเร็จ'));
+  _attachUrl[path]={url:r.data.signedUrl, exp:Date.now()+3600000};
+  return r.data.signedUrl;
+}
+/* หน้ารายละเอียด: ขอลิงก์ชั่วคราวแล้ววาดใหม่ (ครั้งเดียวต่อ path · พลาดแล้วกดลองใหม่เอง) */
+function ensureAttachUrl(b){
+  var p=attachPathOf(b); if(!p || !db) return;
+  var c=_attachUrl[p]; if((c && c.exp>Date.now()+60000) || _attachUrlBusy[p] || _attachUrlFail[p]) return;
+  _attachUrlBusy[p]=true;
+  attachSignedUrl(p).then(function(){ _attachUrlBusy[p]=false; },function(e){ console.warn('attachSignedUrl',e); _attachUrlBusy[p]=false; _attachUrlFail[p]=true; })
+    .then(function(){ if(_detailId===b.id && document.getElementById('detailModal').classList.contains('show')) showDetail(b.id); });
+}
+function retryAttachUrl(id){ var b=find(id), p=attachPathOf(b); if(p){ delete _attachUrlFail[p]; showDetail(id); } }
+/* html ไฟล์แนบ: where='card' | 'detail' · คืน '' ถ้าไม่มีไฟล์แนบแบบใหม่หรือแบบเดิม */
+function attachHtml(b, where){
+  var a=b&&b.attach; if(!a) return '';
+  var nm=escHtml(a.name||(a.type==='pdf'?'ไฟล์ PDF':''));
+  if(a.data){   // แบบเดิม (ฝังในบิล)
+    // r2: รับเฉพาะ data URL รูป/PDF base64 จริง — กันข้อความแปลก ๆ (เช่น javascript:) ในฐานกลายเป็นลิงก์ที่รันโค้ด
+    if(!_isAttData(a.data)) return '<div class="filechip">⚠️ ไฟล์แนบเสีย เปิดไม่ได้</div>';
+    var d=escHtml(a.data);
+    if(/^data:application\/pdf;/.test(a.data)) return '<div class="filechip">📄 <a href="'+d+'" target="_blank" rel="noopener" style="color:#991b1b">'+nm+'</a></div>';
+    return where==='card' ? '<img class="photo" src="'+d+'">' : '<img src="'+d+'" style="width:100%;max-width:260px;border-radius:8px;margin-top:8px">';
+  }
+  var p=attachPathOf(b); if(!p) return '';
+  var idq=escHtml(String(b.id).replace(/[^0-9]/g,''));
+  var th=_isThumb(a.thumb)?a.thumb:'';
+  var isPdf=/\.pdf$/.test(p);   // r4: ชนิดไฟล์ดูจากนามสกุลใน path (ฐานบังคับรูปแบบไว้) ไม่เชื่อ a.type
+  if(where==='card'){
+    if(th) return '<img class="photo" src="'+th+'" title="แตะเพื่อดูรูปเต็ม" onclick="event.stopPropagation();loadAttach(\''+idq+'\',event)">';
+    return '<div class="filechip">'+(isPdf?'📄':'🖼️')+' <button class="btn btn-ghost btn-sm" style="padding:2px 8px" onclick="event.stopPropagation();loadAttach(\''+idq+'\',event)">แตะดูไฟล์แนบ'+escHtml(shortName(a.name))+'</button></div>';
+  }
+  var c=_attachUrl[p], u=(c && c.exp>Date.now()+60000)?escHtml(c.url):'';
+  if(u){
+    if(isPdf) return '<div class="filechip">📄 <a href="'+u+'" target="_blank" rel="noopener" style="color:#991b1b">'+nm+'</a></div>';
+    return '<a href="'+u+'" target="_blank" rel="noopener"><img src="'+u+'" style="width:100%;max-width:260px;border-radius:8px;margin-top:8px"></a>';
+  }
+  var h=th?'<div><img src="'+th+'" style="width:100%;max-width:180px;border-radius:8px;margin-top:8px"></div>':'';
+  if(_attachUrlFail[p]) return h+'<div class="filechip">⚠️ เปิดไฟล์แนบไม่สำเร็จ <button class="btn btn-ghost btn-sm" style="padding:2px 8px" onclick="retryAttachUrl(\''+idq+'\')">ลองใหม่</button></div>';
+  return h+'<div class="filechip">⏳ กำลังเปิดไฟล์แนบ…</div>';
 }
 async function loadCloud(){
   if(!db){ _cloudPending=false; renderQueue(); return; }
@@ -1030,7 +1129,14 @@ function onHoldToggle(){
   if(oh&&oh.checked){ dv.value=''; dv.disabled=true; dv.style.opacity=.45; if(lb){ lb.textContent='📅 วันที่ต้องการจัดส่ง (ปิดไว้ — ยังไม่มีกำหนดส่ง)'; lb.style.opacity=.6; } }
   else { dv.disabled=false; dv.style.opacity=1; if(lb){ lb.textContent='📅 วันที่ต้องการจัดส่ง *'; lb.style.opacity=1; } }
 }
+/* v3.2: กันกดบันทึกซ้ำระหว่างรออัปไฟล์แนบ (อัปใช้เวลาหลายวินาที กดซ้ำ = จองซ้ำ) */
+var _savingBooking=false;
 async function saveBooking(){
+  if(_savingBooking) return;
+  _savingBooking=true;
+  try{ return await _saveBookingInner(); } finally { _savingBooking=false; }
+}
+async function _saveBookingInner(){
   var type=((document.getElementById('qJobType')||{}).value)||'deliver';
   var bill=document.getElementById('fBill').value.trim().toUpperCase();
   if(billRequired(type) && !bill){ alert('กรุณากรอกเลขที่บิล (งานส่งลูกค้าต้องมีเลขบิล)'); return; }
@@ -1075,13 +1181,22 @@ async function saveBooking(){
   }
   state.threshold=parseFloat(document.getElementById('fThreshold').value)||2;
   var _justBooked=null;
+  /* v3.2: ไฟล์แนบขึ้นถังก่อน แล้วเก็บในบิลแค่ path (+ชื่อ/ชนิด/รูปย่อ) · อัปไม่ขึ้น = ฝังแบบเดิม จองต่อได้ไม่ติด */
+  var _newId=Date.now().toString(), _att=null, _pa=_pendingAttach;
+  if(_pa && _pa.data){
+    _att={type:_pa.type, name:_pa.name||''};
+    if(_isThumb(_pa.thumb)) _att.thumb=_pa.thumb;
+    try{ _att.path=await uploadAttach(_newId, _pa.data); }
+    catch(e){ console.warn('อัปไฟล์แนบขึ้นถังไม่สำเร็จ → ฝังในบิลแบบเดิม', e); }
+    if(!_att.path) _att.data=_pa.data;
+  }
   state.bookings.unshift({
-    id:Date.now().toString(), bill:bill, type:type, round:_round, baseBill:(_round>1?billBase(bill):null),
+    id:_newId, bill:bill, type:type, round:_round, baseBill:(_round>1?billBase(bill):null),
     customer:document.getElementById('fCustomer').value.trim(),
     phone:document.getElementById('fPhone').value.trim(),
     note:document.getElementById('fNote').value.trim(),
     lat:pendingDest.lat, lng:pendingDest.lng,
-    attach:_pendingAttach||null,
+    attach:_att,
     status:_st,
     deliveryDate:(_onHold?null:_delivDate),
     newDate:_newDate,
@@ -1323,7 +1438,7 @@ function card(b,showChk,together){
   if(b.tripId && b.status==='delivering') tags+='<span class="tag-trip">🧩 เที่ยวรวม</span>';
   h+='</div><div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">'+tags+'</div></div>';
   if(b.cancelReason) h+='<div class="meta" style="color:var(--orange)">📌 '+escHtml(b.cancelReason)+'</div>';
-  if(b.attach){ if(b.attach.type==='pdf') h+='<div class="filechip">📄 <a href="'+b.attach.data+'" target="_blank" style="color:#991b1b">'+(b.attach.name||'ไฟล์ PDF')+'</a></div>'; else h+='<img class="photo" src="'+b.attach.data+'">'; }
+  if(b.attach && (b.attach.data || attachPathOf(b))){ h+=attachHtml(b,'card'); }   // v3.2: แบบเดิม (ฝัง) หรือแบบใหม่ (ถัง)
   else if(_attachMeta[b.id]){ /* บิลปิดแล้ว: ยังไม่โหลดไฟล์แนบเต็ม (ประหยัดเน็ต) */
     var _am=_attachMeta[b.id];
     if(_am.thumb) /* v2.9: มีรูปย่อ = เห็นรูปได้เลย แตะที่รูปถึงจะโหลดรูปเต็ม */
@@ -1349,6 +1464,7 @@ function card(b,showChk,together){
 var _dmap=null;
 function showDetail(id){
   var b=find(id); if(!b) return;
+  _detailId=id;
   // กดเปิดดูใบไหน ค่อยโหลดไฟล์แนบของใบนั้นใบเดียว (ครั้งเดียว ถ้าพลาดไม่วนซ้ำ)
   if(_liteIds[id] && _attachMeta[id] && !_hydrateTried[id]){
     hydrateAttach(id).then(function(){ showDetail(id); renderQueue(); });
@@ -1373,7 +1489,7 @@ function showDetail(id){
     var th=state.threshold||2;
     html+=(b.gap<=th?'<div class="gap-ok">&#10003; ส่งตรงจุด ':'<div class="gap-warn">&#9888;&#65039; ส่งห่างจากที่จอง ')+fmtkm(b.gap)+'</div>';
   }
-  if(b.attach){ if(b.attach.type==='pdf') html+='<div class="filechip">&#128196; <a href="'+b.attach.data+'" target="_blank" style="color:#991b1b">'+(b.attach.name||'PDF')+'</a></div>'; else html+='<img src="'+b.attach.data+'" style="width:100%;max-width:260px;border-radius:8px;margin-top:8px">'; }
+  if(b.attach && (b.attach.data || attachPathOf(b))){ html+=attachHtml(b,'detail'); ensureAttachUrl(b); }   // v3.2
   else if(_attachMeta[b.id]){
     // v2.9: มีรูปย่อก็โชว์ไปก่อน (เบลอนิดหน่อย) แล้วให้กดโหลดรูปเต็มถ้าอยากดูชัด
     if(_attachMeta[b.id].thumb) html+='<div><img src="'+_attachMeta[b.id].thumb+'" style="width:100%;max-width:180px;border-radius:8px;margin-top:8px"></div>';
@@ -1435,8 +1551,108 @@ function resetAll(){
     var ok=await ensureSession();
     while(!ok){ if(!authDb()) return; ok=await ensureSession(); }   // ล็อกไว้: ยังไม่เข้าระบบ = ไม่โหลด/ไม่ส่งข้อมูล (ยกเลิก = ถาม PIN ใหม่)
     loadCloud(); loadConfig();
+    if(/[?&]attach=migrate(&|$)/.test(location.search)) showAttachMigratePanel();
   })();
 })();
+/* ==================== 🚚 ย้ายไฟล์แนบใบจองเก่าขึ้นถัง (v3.2 r2 · เปิดด้วย queue.html?attach=migrate · บัญชีเจ้าของ) ====================
+   ย้าย: ทีละใบ → อัปขึ้นถัง → ดาวน์โหลดกลับมาเทียบแฮช → ฐานตรวจแฮช/ขนาดซ้ำแล้วผูก path (booking_attach_set_path) · ไม่ลบรูปเดิม
+   ลบรูปเดิม (แยกอนุมัติ): ทีละใบ → ดาวน์โหลดไฟล์จากถังเทียบแฮชกับชื่อไฟล์และรูปในบิล → booking_attach_strip (ล็อกแถว ตรวจซ้ำ แล้วลบ)
+   คืน (ถอยกลับ): ดาวน์โหลดจากถัง → ใส่กลับผ่าน booking_attach_restore (ฐานตรวจแฮชทุกใบ)
+   ทุกปุ่มกดซ้ำได้ ใบที่ทำแล้วข้าม · ดึงรายการทีละ 200 ใบ (ไม่ติดเพดานจำนวนแถวของ API) */
+var _migBusy=false;
+function showAttachMigratePanel(){
+  var el=document.getElementById('attMig'); if(el) return;
+  el=document.createElement('div'); el.id='attMig';
+  el.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;background:#fff;border:2px solid #2563eb;border-radius:12px;padding:12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.2)';
+  el.innerHTML='<b>📎 ย้ายไฟล์แนบใบจองขึ้นถัง</b><div id="attMigTxt" style="margin:6px 0;white-space:pre-line;max-height:40vh;overflow:auto">พร้อม</div>'
+    +'<button class="btn btn-blue btn-sm" onclick="migrateOldAttach()">1) ย้ายรูปเก่าขึ้นถัง</button> '
+    +'<button class="btn btn-ghost btn-sm" onclick="stripOldAttach()">2) ลบรูปเดิมในบิล (ตรวจไฟล์ทุกใบ)</button> '
+    +'<button class="btn btn-ghost btn-sm" onclick="restoreOldAttach()">คืนรูปเข้าบิล (ถอยกลับ)</button>';
+  document.body.appendChild(el);
+}
+function _migSay(t){ var e=document.getElementById('attMigTxt'); if(e) e.textContent=t; console.log('[attach-migrate] '+t); }
+/* kind: migrate = มีรูปฝัง ยังไม่มี path · strip = มีทั้งคู่ · restore = มีแต่ path */
+async function _migIds(kind){
+  var out=[], last='', PAGE=200;
+  for(var guard=0; ; guard++){
+    if(guard>=1000) throw new Error('รายการเกิน 200,000 ใบ หยุดก่อน (ไม่ทำต่อ)');
+    var q=db.from('bookings').select('id').order('id',{ascending:true}).limit(PAGE);
+    if(last) q=q.gt('id', last);
+    if(kind==='migrate') q=q.not('data->attach->>data','is',null).is('data->attach->>path',null);
+    else if(kind==='strip') q=q.not('data->attach->>data','is',null).not('data->attach->>path','is',null);
+    else q=q.not('data->attach->>path','is',null).is('data->attach->>data',null);
+    var r=await q; if(r.error) throw r.error;
+    var rows=r.data||[];
+    rows.forEach(function(x){ out.push(x.id); });
+    if(rows.length<PAGE) break;
+    last=rows[rows.length-1].id;
+  }
+  return out;
+}
+async function _migRun(kind, label, one){
+  if(_migBusy || !db) return; _migBusy=true;
+  var ok=0, skip=0, fail=[];
+  try{
+    if(!(await ensureSession())) throw new Error('ยังไม่ได้เข้าระบบ');
+    var ids=await _migIds(kind);
+    for(var i=0;i<ids.length;i++){
+      var id=ids[i];
+      _migSay(label+' '+(i+1)+'/'+ids.length+' · สำเร็จ '+ok+' · ข้าม '+skip+' · ไม่สำเร็จ '+fail.length);
+      try{
+        var r=await db.from('bookings').select('att:data->attach').eq('id',id).maybeSingle();
+        if(r.error) throw r.error;
+        var res=await one(id, (r.data&&r.data.att)||null);
+        if(res==='ok') ok++; else if(res==='already'||res==='skip') skip++; else throw new Error(String(res));
+      }catch(e){ fail.push(id+': '+((e&&e.message)||e)); console.warn(kind,id,e); }
+    }
+    var left=(await _migIds(kind)).length;
+    _migSay(label+' จบรอบ · ทั้งหมด '+ids.length+' · สำเร็จ '+ok+' · ข้าม '+skip+' · ไม่สำเร็จ '+fail.length
+      +' · เหลือที่ยังต้องทำ '+left+(fail.length?('\n'+fail.slice(0,50).join('\n')):''));
+  }catch(e){ _migSay('หยุด: '+((e&&e.message)||e)); }
+  _migBusy=false;
+}
+function migrateOldAttach(){
+  return _migRun('migrate','กำลังย้าย', async function(id, att){
+    if(!att || !att.data || att.path) return 'skip';
+    if(!_isAttData(att.data) || !_attMime(att.data)) return 'ไฟล์ในบิลเสีย/ไม่ใช่ jpg-pdf (ข้าม ไม่แตะ)';
+    var path=await uploadAttach(id, att.data);
+    // ดาวน์โหลดกลับมาเทียบแฮช (กันไฟล์เสียระหว่างทาง)
+    if(path.indexOf('/'+(await attachObjectSha(path))+'.')<0) return 'แฮชไฟล์ในถังไม่ตรง';
+    var s=await db.rpc('booking_attach_set_path',{p_id:id, p_path:path});
+    if(s.error) throw s.error;
+    return s.data;
+  });
+}
+function stripOldAttach(){
+  if(!confirm('ลบรูปเดิมที่ฝังในบิล (เหลือไฟล์ในถังอย่างเดียว)\nตรวจทีละใบ: ไฟล์ในถังต้องเปิดได้และตรงกับรูปในบิลทุกไบต์ ใบไหนไม่ตรง = ไม่ลบ\nทำต่อไหม?')) return;
+  return _migRun('strip','กำลังตรวจแล้วลบ', async function(id, att){
+    if(!att || !att.data) return 'already';
+    var b={id:id, attach:att}, path=attachPathOf(b);
+    if(!path) return 'path ในบิลผิดรูปแบบ (ไม่ลบ)';
+    if(!_isAttData(att.data) || !_attMime(att.data)) return 'รูปในบิลเสีย (ไม่ลบ)';
+    var inBill=await _sha256Hex(_attBytes(att.data));
+    var inBucket=await attachObjectSha(path);
+    if(inBucket!==inBill || path.indexOf('/'+inBill+'.')<0) return 'ไฟล์ในถังไม่ตรงรูปในบิล (ไม่ลบ)';
+    var s=await db.rpc('booking_attach_strip',{p_id:id, p_path:path, p_checked_sha:inBucket});
+    if(s.error) throw s.error;
+    return s.data;
+  });
+}
+function restoreOldAttach(){
+  if(!confirm('คืนรูปเข้าบิล = ใส่รูปจากถังกลับเข้าในบิลทุกใบที่มีแต่ไฟล์ในถัง (ตารางจะใหญ่ขึ้นเท่าเดิม)\nใช้เมื่อต้องถอยกลับเท่านั้น — ทำต่อไหม?')) return;
+  return _migRun('restore','กำลังคืน', async function(id, att){
+    var b={id:id, attach:att}, path=attachPathOf(b);
+    if(!path || att.data) return 'skip';
+    var dl=await db.storage.from(ATTACH_BUCKET).download(path);
+    if(dl.error || !dl.data) throw (dl.error||new Error('ดาวน์โหลดไม่ได้'));
+    var u8=new Uint8Array(await dl.data.arrayBuffer()), bin='';
+    for(var k=0;k<u8.length;k+=8192) bin+=String.fromCharCode.apply(null, u8.subarray(k,k+8192));
+    var dataUrl='data:'+(/\.pdf$/.test(path)?'application/pdf':'image/jpeg')+';base64,'+btoa(bin);
+    var s=await db.rpc('booking_attach_restore',{p_id:id, p_data:dataUrl});
+    if(s.error) throw s.error;
+    return s.data;
+  });
+}
 </script>
 </body>
 </html>
