@@ -781,7 +781,7 @@ textarea{min-height:72px;resize:vertical}
     <div>
       <div class="ph-title">🔒 แอดมิน<span> บิลที่ยกเลิก</span></div>
       <div class="ph-sub" id="adminRoleBadge">กรุณายืนยันตัวตน</div>
-      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.28</div>
+      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.29</div>
     </div>
     <button onclick="adminSwitchRole()" style="background:var(--card2);border:0.5px solid var(--border2);border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t2);font-family:'Sarabun',sans-serif">🔑 เปลี่ยน</button>
   </div>
@@ -1538,16 +1538,64 @@ function mergePendingStep2(fresh){
    ✅ ปลอดภัย: ทั้งไฟล์ไม่มีที่ไหนลบบิลออกจาก records เลย (ยกเลิก = soft cancel เก็บแถวไว้)
       จึงไม่มีทางที่บิลซึ่งถูกลบแล้วจะฟื้นกลับมา */
 var _localOnlyIds = [];   // id ของบิลที่คลาวด์ยังไม่มี (อัปเดตทุกครั้งที่ดึงข้อมูล)
+/* 🔁 v1.29 (16 ธ.ค.69) — ต้นเหตุ upsert_delivery 409 ชน deliveries_bill_key
+   เคสจริง: KM6912-0471 ยกเลิกในระบบ 10 ธ.ค. → 14 ธ.ค. ออกส่งใหม่ด้วยเลขเดิม (saveStep1 ข้ามบิลที่ยกเลิก จึงใส่ได้)
+   แต่ได้ id ใหม่ → ฐานกันเลขบิลซ้ำรวมแถวที่ยกเลิก → INSERT ชนทุกครั้งที่เปิดแอป (64 ครั้ง/2 วัน · ลองซ้ำ 300ms เป็นคู่)
+   แก้ฝั่งแอป: ชนเลขบิล = ไม่ลองซ้ำ จำไว้ในเครื่อง 6 ชม. (ไม่ยิงทุกครั้งที่เปิดแอป) + เตือนครั้งเดียวต่อการเปิดแอป
+   ข้อมูลเที่ยวยังอยู่ในเครื่องครบ ไม่เปลี่ยน id ไม่ลบ · ไม่แตะ unique index
+   (ให้เลขเดิมขึ้นระบบได้จริง = ต้องแก้ฟังก์ชันในฐาน ซึ่งเป็นอีกงานที่คุณหลิงเลือก) */
+function _billKey(b){ return (b==null)?'':String(b); }   // เทียบตรงตัวเหมือน unique index ในฐาน
+var _BK_STORE='_billKeyBlock', _BK_WAIT=6*3600*1000;
+function _bkAll(){ try{ var o=JSON.parse(localStorage.getItem(_BK_STORE)||'{}'); return (o&&typeof o==='object'&&!Array.isArray(o))?o:{}; }catch(e){ return {}; } }
+function _bkPut(o){ try{ localStorage.setItem(_BK_STORE, JSON.stringify(o)); }catch(e){} }
+function _bkMark(rec){ if(!rec||rec.id==null) return; var o=_bkAll(); o[rec.id]={t:Date.now(), bill:_billKey(rec.bill)}; _bkPut(o); }
+function _bkClear(rec){ if(!rec||rec.id==null) return; var o=_bkAll(); if(o[rec.id]){ delete o[rec.id]; _bkPut(o); } }
+function _bkBlocked(rec){
+  if(!rec||rec.id==null) return false;
+  var e=_bkAll()[rec.id];
+  // จำไว้คู่กับเลขบิล: ถ้าแก้เลขบิลแล้ว ส่งได้ทันที
+  return !!(e && e.bill===_billKey(rec.bill) && (Date.now()-(+e.t||0)) < _BK_WAIT);
+}
+var _billKeyWarned = {};
+function _warnBillKey(rec){
+  if(!rec || _billKeyWarned[rec.id]) return;
+  _billKeyWarned[rec.id]=1;
+  console.warn('บิลในเครื่องขึ้นระบบไม่ได้: เลขบิลซ้ำกับแถวอื่นในระบบ', rec.bill, rec.id);
+  if(typeof toast==='function') toast('err','⚠️ บิล '+(rec.bill||'-')+' ในเครื่องนี้ขึ้นระบบไม่ได้ (เลขบิลนี้มีในระบบแล้ว/เคยยกเลิก) — ข้อมูลยังอยู่ในเครื่อง ห้ามล้างเครื่อง แจ้งแอดมิน');
+}
+function _isBillKeyErr(err){
+  if(!err) return false;
+  return /deliveries_bill_key/.test((err.message||'')+' '+(err.details||''));
+}
 function mergeLocalOnly(fresh){
   try{
     if(!Array.isArray(fresh)) return fresh;
-    var inCloud={}; fresh.forEach(function(r){ if(r&&r.id!=null) inCloud[r.id]=true; });
+    var inCloud={}, activeBill={}, anyBill={};
+    fresh.forEach(function(r){
+      if(r&&r.id!=null){ inCloud[r.id]=true; if(r.bill){ anyBill[_billKey(r.bill)]=1; if(r.status!=='cancelled') activeBill[_billKey(r.bill)]=r.id; } }
+    });
     var extra=(records||[]).filter(function(r){ return r && r.id!=null && !inCloud[r.id]; });
     _localOnlyIds = extra.map(function(r){ return r.id; });
     if(!extra.length) return fresh;
-    console.warn('บิลที่ยังไม่ขึ้นคลาวด์ '+extra.length+' ใบ — คงไว้ในเครื่องแล้วลองส่งใหม่');
-    if(typeof toast==='function') toast('err','⚠️ มีบิลที่ยังไม่ขึ้นระบบ '+extra.length+' ใบ — กำลังลองส่งใหม่ (อย่าเพิ่งล้างข้อมูลเครื่อง)');
-    if(db){ extra.forEach(function(r){ try{ saveToCloud(r); }catch(e){} }); }
+    /* v1.29: แยกบิลค้างในเครื่องเป็น 3 กอง (ไม่เปลี่ยน id ไม่ลบอะไรในเครื่อง — ทุกใบยังอยู่ใน records)
+       - เลขบิลนี้มีเที่ยวที่ "ยังไม่ยกเลิก" ในระบบแล้ว (คนละ id) → ไม่ส่ง (ส่งไปก็ชน 409) เตือนครั้งเดียว
+       - เพิ่งส่งแล้วชนเลขบิลไม่ถึง 6 ชม. → รอก่อน ไม่ยิงซ้ำทุกครั้งที่เปิดแอป
+       - ที่เหลือ → ส่งใหม่เหมือนเดิม */
+    var resend=[], held=[];
+    extra.forEach(function(r){
+      var owner = r.bill ? activeBill[_billKey(r.bill)] : undefined;
+      if(owner!==undefined && owner!==r.id){ held.push(r); return; }
+      // ในระบบไม่มีแถวไหนใช้เลขนี้แล้ว (เช่น แถวยกเลิกถูกต่อป้าย/แก้เลข) → ส่งได้ทันที ไม่ต้องรอครบ 6 ชม.
+      if(_bkBlocked(r) && r.bill && !anyBill[_billKey(r.bill)]) _bkClear(r);
+      if(_bkBlocked(r)){ held.push(r); return; }
+      resend.push(r);
+    });
+    if(resend.length){
+      console.warn('บิลที่ยังไม่ขึ้นคลาวด์ '+resend.length+' ใบ — คงไว้ในเครื่องแล้วลองส่งใหม่');
+      if(typeof toast==='function') toast('err','⚠️ มีบิลที่ยังไม่ขึ้นระบบ '+resend.length+' ใบ — กำลังลองส่งใหม่ (อย่าเพิ่งล้างข้อมูลเครื่อง)');
+    }
+    held.forEach(function(r){ _warnBillKey(r); });
+    if(db){ resend.forEach(function(r){ try{ saveToCloud(r); }catch(e){} }); }
     return fresh.concat(extra);
   }catch(e){ console.warn('mergeLocalOnly',e); return fresh; }
 }
@@ -1656,13 +1704,21 @@ async function _saveToCloudOnce(rec){
 }
 async function _saveToCloudRun(rec){
   try{
+    // v1.29: เลขบิลนี้เพิ่งชนไม่ถึง 6 ชม. → ไม่ยิงซ้ำ (ข้อมูลยังอยู่ในเครื่อง รอบหน้าค่อยลอง / กดซิงค์เองได้)
+    if(_bkBlocked(rec)){ _warnBillKey(rec); return; }
     var res = await _saveToCloudOnce(rec);
-    if(res && _isConflictErr(res.error)){
+    if(res && _isConflictErr(res.error) && !_isBillKeyErr(res.error)){
       console.warn('upsert ชนกัน (409) -> ลองใหม่อีกครั้ง', rec && rec.bill);
       await new Promise(function(r){ setTimeout(r, 300); });
       res = await _saveToCloudOnce(rec);
     }
+    if(res && _isBillKeyErr(res.error)){
+      // ชนเลขบิลของแถวอื่น ลองกี่ครั้งก็ชน → ไม่ลองซ้ำ ไม่เด้ง "บันทึก Cloud ไม่สำเร็จ" ทุกรอบ
+      _bkMark(rec); _warnBillKey(rec);
+      return;
+    }
     if(res.error && !res.error.message.includes('DataClone')) throw res.error;
+    _bkClear(rec);
     // ขึ้นคลาวด์สำเร็จพร้อมสถานะถึงแล้ว → ปลดธง _s2Pend (ทั้งตัวที่ส่ง และตัวใน records ถ้าเป็นคนละก้อน)
     if(rec && rec._s2Pend && rec.step2Done){
       delete rec._s2Pend;
@@ -5242,15 +5298,18 @@ async function syncAll(){
        ใหม่: ดึงของใหม่ลงมาก่อน แล้วส่งขึ้นเฉพาะ "บิลที่คลาวด์ยังไม่มี" + รูปที่ยังค้าง
        และเช็ก res.error จริง (supabase-js ไม่ throw — เดิม catch ไม่มีวันทำงาน เลยขึ้น "สำเร็จ" ตลอด) */
     await refreshFromCloud();
-    var ids = _localOnlyIds.slice(), okN = 0, failN = 0;
+    var ids = _localOnlyIds.slice(), okN = 0, failN = 0, bkN = 0;
     for(var i=0;i<ids.length;i++){
       var rec = records.find(function(x){ return x && x.id===ids[i]; });
       if(!rec) continue;
       var res = await db.rpc('upsert_delivery',{rec:recToDb(rec)});
-      if(res && res.error){ failN++; console.warn('syncAll:', res.error.message); } else { okN++; }
+      // ปุ่มซิงค์ = คนกดเอง → ลองส่งทุกใบ (ไม่สนช่วงรอ 6 ชม.) แต่จำผลชนเลขบิลไว้
+      if(res && res.error){ failN++; console.warn('syncAll:', res.error.message); if(_isBillKeyErr(res.error)){ bkN++; _bkMark(rec); _billKeyWarned[rec.id]=0; _warnBillKey(rec); } }
+      else { okN++; _bkClear(rec); }
     }
     await syncPendingPhotos();
-    if(failN) toast('err','☁️ ส่งขึ้นระบบไม่สำเร็จ '+failN+' บิล — เช็คเน็ตแล้วกดซิงค์อีกครั้ง');
+    if(failN && bkN===failN) toast('err','☁️ ส่งขึ้นระบบไม่ได้ '+failN+' บิล เพราะเลขบิลซ้ำกับที่มีในระบบ — ข้อมูลยังอยู่ในเครื่อง แจ้งแอดมิน');
+    else if(failN) toast('err','☁️ ส่งขึ้นระบบไม่สำเร็จ '+failN+' บิล'+(bkN?(' (เลขบิลซ้ำ '+bkN+')'):'')+' — เช็คเน็ตแล้วกดซิงค์อีกครั้ง');
     else if(okN) toast('ok','☁️ ส่งบิลที่ค้าง '+okN+' ใบขึ้นระบบแล้ว');
     else toast('ok','☁️ ข้อมูลตรงกับระบบแล้ว ไม่มีบิลค้าง');
   }catch(e){
