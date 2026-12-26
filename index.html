@@ -788,7 +788,7 @@ textarea{min-height:72px;resize:vertical}
     <div>
       <div class="ph-title">🔒 แอดมิน<span> บิลที่ยกเลิก</span></div>
       <div class="ph-sub" id="adminRoleBadge">กรุณายืนยันตัวตน</div>
-      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.31</div>
+      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.32</div>
     </div>
     <button onclick="adminSwitchRole()" style="background:var(--card2);border:0.5px solid var(--border2);border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t2);font-family:'Sarabun',sans-serif">🔑 เปลี่ยน</button>
   </div>
@@ -832,10 +832,6 @@ textarea{min-height:72px;resize:vertical}
       <button id="prPrintBtn" onclick="printTripPayReport()" style="margin-top:8px;width:100%;padding:11px;border:1px solid #2d6411;border-radius:9px;background:#fff;color:#2d6411;font-weight:700;cursor:pointer;font-family:inherit;display:none">🖨️ พิมพ์รายงานตรวจสอบ</button>
       <div id="prStatus" style="font-size:12.5px;margin-top:10px;color:#6b6a63;line-height:1.5"></div>
     </div>
-  </div>
-  <div class="card" id="restoreLogCard" style="display:none">
-    <div class="card-title">📋 ประวัติการกู้คืนบิล</div>
-    <div id="restoreLogList"></div>
   </div>
 </div>
 
@@ -3782,20 +3778,20 @@ function renderAdmin(){ try{ renderHelperLog(); }catch(e){} try{ loadQbConfig();
       var typeLabel=typeLabelOf(r);
       return '<div style="background:var(--card);border:0.5px solid var(--border);border-left:4px solid var(--amber);border-radius:var(--r);padding:14px;margin-bottom:10px;box-shadow:var(--shadow)">'
         +'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">'
-        +'<div style="font-size:14px;font-weight:700;font-family:monospace">'+r.bill+'</div>'
+        +'<div style="font-size:14px;font-weight:700;font-family:monospace">'+escH(r.bill)+'</div>'
         +'<span class="badge b-amber">รออนุมัติ</span>'
         +'</div>'
-        +'<div style="font-size:13px;color:var(--t2);margin-bottom:4px">📅 '+r.date+(r.timeOut?' · '+r.timeOut:'')+'</div>'
-        +'<div style="font-size:13px;color:var(--t2);margin-bottom:6px">👤 '+team+(r.dest?' · 📍 '+r.dest:'')+'</div>'
+        +'<div style="font-size:13px;color:var(--t2);margin-bottom:4px">📅 '+escH(r.date)+(r.timeOut?' · '+escH(r.timeOut):'')+'</div>'
+        +'<div style="font-size:13px;color:var(--t2);margin-bottom:6px">👤 '+escH(team)+(r.dest?' · 📍 '+escH(r.dest):'')+'</div>'
         +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
         +'<span class="badge b-gray">🚗 '+carShort+'</span>'
-        +'<span class="badge b-blue">'+typeLabel+'</span>'
+        +'<span class="badge b-blue">'+escH(typeLabel)+'</span>'
         +(pc?'<span class="badge b-gray">📷 '+pc+' รูป</span>':'<span class="badge b-red">⚠️ ไม่มีรูป</span>')
         +'<span style="font-size:13px;font-weight:700;color:var(--green);margin-left:auto">฿'+Math.round(r.tripTotal||0).toLocaleString()+'</span>'
         +'</div>'
         +'<div style="display:flex;gap:8px">'
-        +'<button onclick="showDetail('+r.id+')" style="flex:1;padding:8px;border-radius:8px;border:0.5px solid var(--border2);background:var(--card2);font-family:sans-serif;font-size:13px;font-weight:600;cursor:pointer">📋 ดูรูป/ข้อมูล</button>'
-        +(canApprove?'<button onclick="approveBill('+r.id+')" style="flex:1;padding:8px;border-radius:8px;border:none;background:var(--green);color:#fff;font-family:sans-serif;font-size:13px;font-weight:700;cursor:pointer">✅ อนุมัติ</button>':'')
+        +'<button onclick="showDetail('+(+r.id)+')" style="flex:1;padding:8px;border-radius:8px;border:0.5px solid var(--border2);background:var(--card2);font-family:sans-serif;font-size:13px;font-weight:600;cursor:pointer">📋 ดูรูป/ข้อมูล</button>'
+        +(canApprove?'<button onclick="approveBill('+(+r.id)+')" style="flex:1;padding:8px;border-radius:8px;border:none;background:var(--green);color:#fff;font-family:sans-serif;font-size:13px;font-weight:700;cursor:pointer">✅ อนุมัติ</button>':'')
         +'</div>'
         +'</div>';
     }).join('');
@@ -3810,8 +3806,7 @@ function renderAdmin(){ try{ renderHelperLog(); }catch(e){} try{ loadQbConfig();
   var list = document.getElementById('adminCancelList');
   if(!cancelled.length){
     list.innerHTML='<div class="empty"><svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg><p>ไม่มีบิลที่ถูกยกเลิก</p><small>ข้อมูลทุกบิลปกติดี</small></div>';
-    return;
-  }
+  } else {
   var html='<div style="background:var(--red-bg);border:0.5px solid #f09595;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:var(--red)">⚠️ บิลด้านล่างถูกยกเลิกโดยพนักงาน ข้อมูลยังเก็บอยู่ครบถ้วนเพื่อการตรวจสอบ</div>';
   cancelled.forEach(function(r){
     var carShort=r.car.includes('ผจ-9245')?'ผจ-9245':(r.car.includes('ผม-9721')?'ผม-9721':'84-5763');
@@ -3821,39 +3816,44 @@ function renderAdmin(){ try{ renderHelperLog(); }catch(e){} try{ loadQbConfig();
     var canRestore = currentRole==='admin'||currentRole==='owner';
     html+='<div style="background:var(--card);border:0.5px solid var(--border);border-left:4px solid var(--red);border-radius:var(--r);padding:14px;margin-bottom:10px;box-shadow:var(--shadow)">'
       +'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">'
-      +'<div style="font-size:14px;font-weight:700;font-family:monospace;color:var(--red)">'+r.bill+'</div>'
+      +'<div style="font-size:14px;font-weight:700;font-family:monospace;color:var(--red)">'+escH(r.bill)+'</div>'
       +'<span class="badge b-red">ยกเลิกแล้ว</span>'
       +'</div>'
       +'<div style="font-size:12px;color:var(--red);margin-bottom:4px">'+cancelledByLabel+(cancelledAt?' · '+cancelledAt:'')+'</div>'
-      +'<div style="font-size:13px;color:var(--t2);margin-bottom:6px">📅 '+r.date+(r.timeOut?' · '+r.timeOut:'')+'</div>'
-      +'<div style="font-size:13px;color:var(--t2);margin-bottom:6px">👤 '+team+(r.dest?' · 📍 '+r.dest:'')+'</div>'
+      +'<div style="font-size:13px;color:var(--t2);margin-bottom:6px">📅 '+escH(r.date)+(r.timeOut?' · '+escH(r.timeOut):'')+'</div>'
+      +'<div style="font-size:13px;color:var(--t2);margin-bottom:6px">👤 '+escH(team)+(r.dest?' · 📍 '+escH(r.dest):'')+'</div>'
       +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
       +'<span class="badge b-gray">🚗 '+carShort+'</span>'
       +'<span style="font-size:13px;font-weight:700;color:var(--red);margin-left:auto">฿'+Math.round(r.tripTotal||0).toLocaleString()+'</span>'
       +'</div>'
       +'<div style="margin-top:10px;display:flex;gap:8px">'
-      +'<button onclick="showDetail('+r.id+')" style="flex:1;padding:8px;border-radius:8px;border:0.5px solid var(--border2);background:var(--card2);font-family:sans-serif;font-size:13px;font-weight:600;cursor:pointer;color:var(--text)">📋 ดูรายละเอียด</button>'
-      +(canRestore?'<button onclick="restoreBill('+r.id+')" style="flex:1;padding:8px;border-radius:8px;border:1.5px solid var(--green);background:transparent;font-family:sans-serif;font-size:13px;font-weight:700;cursor:pointer;color:var(--green)">↩️ กู้คืนบิล</button>':'')
+      +'<button onclick="showDetail('+(+r.id)+')" style="flex:1;padding:8px;border-radius:8px;border:0.5px solid var(--border2);background:var(--card2);font-family:sans-serif;font-size:13px;font-weight:600;cursor:pointer;color:var(--text)">📋 ดูรายละเอียด</button>'
+      +(canRestore?'<button onclick="restoreBill('+(+r.id)+')" style="flex:1;padding:8px;border-radius:8px;border:1.5px solid var(--green);background:transparent;font-family:sans-serif;font-size:13px;font-weight:700;cursor:pointer;color:var(--green)">↩️ กู้คืนบิล</button>':'')
       +'</div>'
       +'</div>';
   });
     list.innerHTML=html;
+  }
 
   // Show restore/approve log in log tab
+  var logCard = document.getElementById('restoreLogCard');   // v1.32: เดิมไม่เคยประกาศ → มีบิลยกเลิกอยู่ = โค้ดหยุดกลางทางหลังบันทึก
   var logList = document.getElementById('restoreLogList');
+  if(!logCard) return;
   if(logList && (currentRole==='admin'||currentRole==='owner')){
-    var logs = JSON.parse(localStorage.getItem('kmmh_restore_logs')||'[]');
+    var logs = []; try{ logs = JSON.parse(localStorage.getItem('kmmh_restore_logs')||'[]'); }catch(e){}
+    logs = Array.isArray(logs) ? logs.filter(function(l){ return l && typeof l==='object'; }) : [];
     logCard.style.display = logs.length ? '' : 'none';
     if(logs.length){
       logList.innerHTML = logs.map(function(l){
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:0.5px solid var(--border);font-size:13px">'
           +'<div>'
-          +'<span style="font-family:monospace;font-weight:700;color:var(--blue)">'+l.bill+'</span> '
+          +'<span style="font-family:monospace;font-weight:700;color:var(--blue)">'+escH(l.bill)+'</span> '
           +'<span class="badge '+(l.action==='approve'?'b-green':l.action==='edit'?'b-amber':(l.role==='owner'?'b-amber':'b-blue'))+'" style="margin-left:4px">'+(l.action==='approve'?'✅ อนุมัติ':l.action==='edit'?'✏️ แก้ไข':(l.role==='owner'?'👑 เจ้าของ':'🔑 แอดมิน'))+'</span>'
           +'</div>'
-          +'<span style="color:var(--t2);font-size:11px">'+l.datetime+'</span>'
-          +(l.changes?'<div style="font-size:11px;color:var(--t2);margin-top:2px">'+l.changes+'</div>':'')
-          +(l.reason?'<div style="font-size:11px;color:var(--amber)">เหตุผล: '+l.reason+'</div>':'')
+          +'<span style="color:var(--t2);font-size:11px">'+escH(l.datetime)+'</span>'
+          +(l.changes?'<div style="font-size:11px;color:var(--t2);margin-top:2px">'+escH(l.changes)+'</div>':'')
+          +(l.reason?'<div style="font-size:11px;color:var(--amber)">เหตุผล: '+escH(l.reason)+'</div>':'')
+          +'</div>'
       }).join('');
     }
   } else {
