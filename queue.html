@@ -92,7 +92,7 @@
     <button onclick="location.href='index.html'" title="กลับแอปหลัก" style="flex:none;background:transparent;color:var(--t1);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer">←</button>
     <div style="flex:1;min-width:0">
       <h1>🚚 ระบบจองคิวส่งสินค้า</h1>
-      <div class="sub">เชื่อมระบบจริง · ซิงค์ทุกเครื่อง · v3.2 · 🔔 จองคิว</div>
+      <div class="sub">เชื่อมระบบจริง · ซิงค์ทุกเครื่อง · v3.3 · 🔔 จองคิว</div>
     </div>
     <button onclick="go('Book')" style="flex:none;background:#fff0eb;color:#c94f1e;border:1px solid #c94f1e;border-radius:9px;padding:9px 12px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap">+ จองคิว</button>
   </div>
@@ -732,6 +732,9 @@ function askAdminPin(submit){
       +'<div style="font-size:30px">🔑</div><div style="font-weight:800;font-size:17px;margin:4px 0 6px">PIN แอดมิน</div>'
       +'<div style="font-size:13px;color:#555;margin-bottom:10px">แก้เลขบิลได้เฉพาะแอดมิน — ใส่ PIN แอดมินจัดส่ง หรือ PIN เจ้าของ</div>'
       +'<input id="adminPinIn" type="password" inputmode="numeric" autocomplete="off" maxlength="4" style="width:100%;font-size:22px;text-align:center;letter-spacing:6px;padding:10px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+      +'<div style="text-align:left;font-size:13px;font-weight:700;color:#b91c1c;margin:12px 0 5px">* เหตุผล หรือ รูปหลักฐาน (อย่างน้อย 1 อย่าง)</div>'
+      +'<input id="adminWhy" type="text" maxlength="200" placeholder="เช่น คีย์เลขผิด" style="width:100%;font-size:16px;padding:10px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+      +'<label style="display:block;margin-top:8px;padding:9px;border:1px dashed #94a3b8;border-radius:10px;font-size:14px;cursor:pointer">📎 แนบรูปหลักฐาน <b id="adminEvN"></b><input id="adminEv" type="file" accept="image/*" multiple style="display:none"></label>'
       +'<div id="adminPinErr" style="color:#b91c1c;font-size:13px;min-height:18px;margin:8px 0"></div>'
       +'<button type="submit" style="width:100%;padding:11px;border:0;border-radius:10px;background:#0f766e;color:#fff;font-weight:800;font-size:15px">ตกลง แก้เลขบิล</button>'
       +'<button type="button" id="adminPinCancel" style="width:100%;margin-top:8px;padding:9px;border:1px solid #ccc;border-radius:10px;background:#fff;font-size:14px">ยกเลิก</button>'
@@ -740,20 +743,48 @@ function askAdminPin(submit){
     var inp=bg.querySelector('#adminPinIn'), err=bg.querySelector('#adminPinErr'), busy=false;
     var done=function(v){ if(bg.parentNode) bg.parentNode.removeChild(bg); resolve(v); };
     inp.addEventListener('input',function(){ inp.value=inp.value.replace(/[^0-9]/g,'').slice(0,4); err.textContent=''; });
+    var evs=[], evBusy=0;
+    bg.querySelector('#adminEv').onchange=async function(){
+      var fs=Array.prototype.slice.call(this.files||[]); this.value=''; evBusy++;
+      for(var i=0;i<fs.length;i++){ if(evs.length>=5){ err.textContent='แนบได้ไม่เกิน 5 รูป'; break; } try{ evs.push(await evidenceShrink(fs[i])); }catch(x){ err.textContent='เปิดรูปนี้ไม่ได้'; } }
+      evBusy--; bg.querySelector('#adminEvN').textContent=evs.length?'('+evs.length+' รูป)':'';
+    };
     bg.querySelector('#adminPinCancel').onclick=function(){ if(!busy) done(null); };
     bg.querySelector('form').onsubmit=async function(e){
       e.preventDefault();
       if(busy) return;
       var v=inp.value;
       if(!/^[0-9]{4}$/.test(v)){ err.textContent='ใส่ PIN 4 หลัก'; return; }
+      var why=bg.querySelector('#adminWhy').value.trim();
+      if(evBusy){ err.textContent='กำลังเตรียมรูป รอสักครู่'; return; }
+      if(!evs.length && why.length<3){ err.textContent='ใส่เหตุผล (อย่างน้อย 3 ตัวอักษร) หรือแนบรูปหลักฐานก่อน'; return; }
       busy=true; err.textContent='⏳ กำลังแก้เลขบิล...';
-      var r; try{ r=await submit(v); }catch(x){ r={err:'⚠️ ผิดพลาด ('+((x&&x.message)||x)+')'}; }
+      var r; try{ r=await submit(v,why,evs); }catch(x){ r={err:'⚠️ ผิดพลาด ('+((x&&x.message)||x)+')'}; }
       busy=false; inp.value=''; v='';
       if(r && r.done) done(r);
       else { err.textContent=(r&&r.err)||'⚠️ ลองใหม่'; inp.focus(); }
     };
     setTimeout(function(){ try{ inp.focus(); }catch(e){} },50);
   });
+}
+/* รูปหลักฐานการแก้ (v3.3): ถังส่วนตัว edit-evidence แยกจากไฟล์แนบใบจองและรูปส่งของ */
+function evidenceShrink(file){
+  return new Promise(function(ok,no){
+    var u=URL.createObjectURL(file), im=new Image();
+    im.onload=function(){ try{ var k=Math.min(1,1600/Math.max(im.width,im.height)), c=document.createElement('canvas'); c.width=Math.round(im.width*k); c.height=Math.round(im.height*k);
+      c.getContext('2d').drawImage(im,0,0,c.width,c.height); ok(c.toDataURL('image/jpeg',0.8)); }catch(e){ no(e); } URL.revokeObjectURL(u); };
+    im.onerror=function(){ URL.revokeObjectURL(u); no(new Error('img')); }; im.src=u;
+  });
+}
+async function evidenceUpload(id,list){
+  var out=[];
+  for(var i=0;i<list.length;i++){
+    var bytes=_attBytes(list[i]), p=String(id)+'/'+(await _sha256Hex(bytes))+'.jpg';
+    var r=await db.storage.from('edit-evidence').upload(p,new Blob([bytes],{type:'image/jpeg'}),{upsert:false,contentType:'image/jpeg'});
+    if(r.error && !/already exists|duplicate|409/i.test([r.error.message,r.error.error,r.error.statusCode].join(' '))) throw new Error('อัปรูปหลักฐานไม่สำเร็จ ยังไม่ได้แก้เลขบิล');
+    out.push(p);
+  }
+  return out;
 }
 function editBillErrText(res){
   var m={
@@ -762,6 +793,7 @@ function editBillErrText(res){
     dup_delivery:'เลขบิลใหม่นี้มีอยู่แล้วในแอปจัดส่ง',
     stale:'มีคนแก้บิลนี้ไปก่อนแล้ว (ตอนนี้เป็น '+(res.current||'-')+') — หน้าจะโหลดข้อมูลใหม่ ลองอีกครั้ง',
     same:'เลขใหม่เหมือนเลขเดิม',
+    need_reason_or_photo:'ต้องใส่เหตุผล หรือแนบรูปหลักฐาน อย่างน้อย 1 อย่าง', bad_reason:'เหตุผลยาวเกิน 200 ตัวอักษร', bad_photo:'รูปหลักฐานยังขึ้นระบบไม่สำเร็จ ลองแนบใหม่', too_many_photos:'แนบรูปได้ไม่เกิน 5 รูป',
     cancelled:'บิลที่ยกเลิกแล้ว แก้เลขไม่ได้',
     not_found:'ไม่พบบิลนี้ในระบบ',
     shared_old:'เลขเดิมนี้มีใบจองมากกว่า 1 ใบ — แก้ด้วยปุ่มไม่ได้ (กันงานส่งไปผิดใบ) แจ้งคุณหลิง',
@@ -807,14 +839,16 @@ async function editBillStart(id){
   if(nb===null) return;
   nb=String(nb).trim().toUpperCase();
   if(!nb || nb===oldBill.trim().toUpperCase()){ alert('ยังไม่ได้เปลี่ยนเลขบิล'); return; }
-  if(!confirm('ยืนยันเปลี่ยนเลขบิล\n\n'+oldBill+'  →  '+nb+'\nลูกค้า: '+(b.customer||'-')+'\n\nงานในแอปจัดส่งที่ใช้เลขเดิมจะเปลี่ยนตามด้วย\n(ขั้นต่อไปใส่ PIN แอดมิน)')) return;
+  if(!confirm('ยืนยันเปลี่ยนเลขบิล\n\n'+oldBill+'  →  '+nb+'\nลูกค้า: '+(b.customer||'-')+'\n\nงานในแอปจัดส่งที่ใช้เลขเดิมจะเปลี่ยนตามด้วย\n(ขั้นต่อไปใส่ PIN แอดมิน + เหตุผลหรือรูปหลักฐาน)')) return;
   _editBillBusy=true;
   try{
     if((await save())===false){ alert('⚠️ บันทึกข้อมูลที่ค้างในจอนี้ไม่สำเร็จ — เช็คเน็ตแล้วลองใหม่ (ยังไม่ได้แก้เลขบิล)'); return; }
     b=find(id); if(!b) return;
-    var res=null;
-    var pinRes=await askAdminPin(async function(pin){
-      var r=await db.rpc('queue_edit_bill',{p_id:b.id,p_from:oldBill,p_to:nb,p_pin:pin});
+    var res=null, why0='', evN=0;
+    var pinRes=await askAdminPin(async function(pin,why,evs){
+      var ph; try{ ph=await evidenceUpload(b.id,evs); }catch(x){ return {err:'❌ '+((x&&x.message)||x)+' — เช็กเน็ตแล้วกดอีกครั้ง'}; }
+      why0=why; evN=ph.length;
+      var r=await db.rpc('queue_edit_bill',{p_id:b.id,p_from:oldBill,p_to:nb,p_pin:pin,p_reason:why,p_photos:ph});
       pin=null;
       if(r.error) return {err:'❌ ส่งไม่สำเร็จ ('+(r.error.message||r.error)+') เช็คเน็ตแล้วกดอีกครั้ง'};
       var d=r.data||{};
@@ -840,6 +874,7 @@ async function editBillStart(id){
       +'เลขใหม่: <b>'+escHtml(res.to)+'</b>\n'
       +'ลูกค้า: '+escHtml(res.customer||b.customer||'-')+'\n'
       +'ใครแก้: '+escHtml(who)+'\n'
+      +'เหตุผล: '+escHtml([why0,evN?'มีรูปหลักฐาน '+evN+' รูป':''].filter(Boolean).join(' · '))+'\n'
       +'เวลา: '+escHtml(thNow(res.at))
       +(res.deliveries?('\nงานในแอปจัดส่งเปลี่ยนตาม '+res.deliveries+' รายการ'):'');
     var sent=await sendTelegramChecked(msg,QUEUE_CHAT);
@@ -1475,7 +1510,7 @@ function showDetail(id){
   html+='<div style="font-weight:700;font-size:16px">'+escHtml(b.bill)+'</div>';
   if(Array.isArray(b.billEditLog) && b.billEditLog.length){
     var _le=b.billEditLog[b.billEditLog.length-1]||{};
-    html+='<div class="meta" style="color:#3730a3">✏️ แก้เลขบิลแล้ว (จาก '+escHtml(_le.from||'-')+(_le.at?(' · '+escHtml(thNow(_le.at))):'')+(_le.by?(' · '+escHtml(_le.by)):'')+')'+(b.billEditLog.length>1?(' · แก้ทั้งหมด '+b.billEditLog.length+' ครั้ง'):'')+'</div>';
+    html+='<div class="meta" style="color:#3730a3">✏️ แก้เลขบิลแล้ว (จาก '+escHtml(_le.from||'-')+(_le.at?(' · '+escHtml(thNow(_le.at))):'')+(_le.by?(' · '+escHtml(_le.by)):'')+(_le.reason?(' · เหตุผล: '+escHtml(_le.reason)):'')+((_le.photos||[]).length?' · มีรูปหลักฐาน':'')+')'+(b.billEditLog.length>1?(' · แก้ทั้งหมด '+b.billEditLog.length+' ครั้ง'):'')+'</div>';
   }
   if(b.status!=='cancel') html+='<div style="margin:6px 0 2px"><button class="btn btn-ghost btn-sm" style="color:#3730a3" data-id="'+escHtml(b.id)+'" onclick="editBillStart(this.getAttribute(\'data-id\'))">✏️ แก้เลขบิล (แอดมิน)</button></div>';
   if(b.type) html+='<div class="meta">🏷️ '+jobTypeLabel(b.type)+'</div>';

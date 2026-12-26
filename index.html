@@ -279,11 +279,13 @@ textarea{min-height:72px;resize:vertical}
       <div id="editBonusPreview" style="margin-top:10px;font-size:13px"></div>
     </div>
     <div class="fg">
-      <label class="lbl" style="color:var(--red)">* เหตุผลการแก้ไข (บังคับ)</label>
+      <label class="lbl" style="color:var(--red)">* เหตุผล หรือ รูปหลักฐาน (ต้องมีอย่างน้อย 1 อย่าง)</label>
       <input type="text" id="editReason" placeholder="เช่น พิมพ์ผิด / คนขับลืมใส่ผู้ช่วย" maxlength="200">
+      <label class="btn btn-ghost" style="margin-top:8px;cursor:pointer;text-align:center;display:block">📎 แนบรูปหลักฐาน<input type="file" id="editEvFile" accept="image/*" multiple onchange="evPick(this)" style="display:none"></label>
+      <div id="editEvList" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"></div>
     </div>
     <div style="background:var(--amber-bg);border-radius:8px;padding:10px;font-size:12px;color:var(--amber);margin-bottom:14px">
-      ⚠️ การแก้ไขจะถูกบันทึกใน Log พร้อมเวลาและเหตุผล
+      ⚠️ การแก้ไขทุกครั้งถูกบันทึกพร้อมเวลา เหตุผล/รูป และแสดงในรายงานที่ส่งฝ่ายเงินเดือน
     </div>
     <div style="display:flex;gap:10px">
       <button class="btn btn-secondary" onclick="closeEditModal()">ยกเลิก</button>
@@ -786,7 +788,7 @@ textarea{min-height:72px;resize:vertical}
     <div>
       <div class="ph-title">🔒 แอดมิน<span> บิลที่ยกเลิก</span></div>
       <div class="ph-sub" id="adminRoleBadge">กรุณายืนยันตัวตน</div>
-      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.30</div>
+      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.31</div>
     </div>
     <button onclick="adminSwitchRole()" style="background:var(--card2);border:0.5px solid var(--border2);border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t2);font-family:'Sarabun',sans-serif">🔑 เปลี่ยน</button>
   </div>
@@ -807,7 +809,7 @@ textarea{min-height:72px;resize:vertical}
   </div>
   <div id="adminTabLog" style="display:none">
     <div class="card">
-      <div class="card-title">✏️ บิลที่แก้ไขผู้ช่วยเพิ่มเติม (เห็นทุกเครื่อง)</div>
+      <div class="card-title">✏️ บิลที่แก้ไขเพิ่มเติม (เห็นทุกเครื่อง)</div>
       <div id="helperEditLog"></div>
     </div>
     <div class="card" id="restoreLogCard">
@@ -3354,7 +3356,7 @@ function computeTripPayRange(start,end){
   var allRecs = (typeof records!=='undefined'&&records)?records:[];
   var byPerson = {};
   function ens(n){ if(!byPerson[n]) byPerson[n]={trips:0,pay:0,lines:[]}; return byPerson[n]; }
-  function ln(r,role,amt){ var o={date:r.date,bill:r.bill||'-',role:role,amt:amt}, e=heText(r.id); if(e) o.edit=e; return o; }
+  function ln(r,role,amt){ var o={date:r.date,bill:r.bill||'-',role:role,amt:amt}, e=heText(r.id); if(e) o.edit=e; var ph=[].concat.apply([],heList(r.id).map(function(x){return x.photos||[];})); if(ph.length) o.photos=ph; return o; }
   allRecs.forEach(function(r){
     if((r.status||'active')!=='active') return;     // ต้องอนุมัติแล้ว
     if(!r.step2Done) return;                          // ต้องส่งครบ
@@ -3460,7 +3462,11 @@ async function printTripPayReport(){
   if(!ym){ alert('เลือกงวดก่อน'); return; }
   // เปิดหน้าต่าง sync ทันทีตอนกด (กัน popup โดนบล็อกบน iOS — ดู iOS popup print fix)
   var w=window.open('','_blank');
-  await heReload();   // ประวัติล่าสุดก่อนพิมพ์ · บิลในเครื่องเก่ากว่า = ขึ้นคำเตือนแดงบนใบ
+  await heReload();
+  var evR=tripCycleRange(ym), evP=[], evA=function(e){ evP=evP.concat(e.photos||[]); };   // รูปชุดเดียวกับที่ hePrintTable แสดง
+  heInCycle(evR).forEach(function(x){ x.edits.forEach(evA); }); heMovedOut(evR).forEach(evA);
+  var evU=evP.length?await evUrls(evP):{};
+  // ประวัติล่าสุดก่อนพิมพ์ · บิลในเครื่องเก่ากว่า = ขึ้นคำเตือนแดงบนใบ
   var rg=tripCycleRange(ym);
   var data=computeTripPay(ym);
   var carry=computeTripCarry(ym);
@@ -3531,7 +3537,7 @@ async function printTripPayReport(){
     +'<div class="note">* ยอดนี้เป็นค่าเที่ยวที่คำนวณจากระบบจัดส่ง ตามรอบตัด 26 เดือนก่อน-25 เดือนนี้ ใช้สำหรับตรวจสอบ/ส่งให้ฝ่ายเงินเดือน</div>'
     +'<h2 style="font-size:15px;margin:22px 0 4px">รายละเอียดรายบิล</h2>'
     +detail
-    +hePrintTable(rg,esc)
+    +hePrintTable(rg,esc,evU)
     +carryHtml
     +'<div class="sign"><div><div class="ln">ผู้จัดทำ</div></div><div><div class="ln">ผู้ตรวจสอบ</div></div><div><div class="ln">ผู้อนุมัติ</div></div></div>'
     +'</body></html>';
@@ -3585,7 +3591,8 @@ async function syncTripPayToPayroll(ym, selNicks, isFull){
       rows.push({ employee_id:emp.id, period_id:periodId, ym:ym, nickname:emp.nickname||nk, full_name:emp.full_name||null,
         amount:Math.round(o.pay*100)/100, trips:o.trips,
         detail:{ lines:o.lines.slice().sort(function(a,b){return a.date.localeCompare(b.date);}), cycle:{start:rg.start,end:rg.end}, heSeen:heSeen(),
-          edits:o.lines.filter(function(l){return l.edit;}).map(function(l){return {bill:l.bill,date:l.date,text:l.edit};}) },
+          edits:o.lines.filter(function(l){return l.edit;}).map(function(l){return {bill:l.bill,date:l.date,text:l.edit,photos:l.photos||[]};})
+            .concat(heMovedOut(rg).filter(function(e){ return (e.pay_before||[]).some(function(p){return p.name===nk;}); }).map(function(e){ return {bill:e.bill+' (ย้ายวันที่ออกจากรอบนี้)',date:((e.changes||{}).date||{}).a||e.bill_date,text:heLine(e),photos:e.photos||[]}; })) },
         status:'pending', source:'delivery', updated_at:nowISO });
     });
     var staleIds=[];
@@ -4430,7 +4437,7 @@ function openEditModal(id){
     document.getElementById('editDate').value = '';
   }
   document.getElementById('editNote').value = r.note||'';
-  document.getElementById('editReason').value = '';
+  document.getElementById('editReason').value = ''; evReset();
   // 💰 เติมค่าเดิมของ อิฐ/เครน/ลงของ (v1.19)
   _editBonusBase = r;
   var eb = document.getElementById('editChipBrick');
@@ -4450,8 +4457,8 @@ function openEditModal(id){
    - แก้ผ่าน RPC delivery_edit_helpers ตัวเดียว: ฐานตรวจ PIN + คิดเงิน + ลงประวัติ · หน้าเว็บไม่ส่งยอดเงินขึ้นไป
    - ป้าย "แอดมินแก้ไขเพิ่มเติม" อ่านจากตาราง delivery_helper_edits (ทุกเครื่องเห็นเหมือนกัน)
    - ชื่อที่คนขับใส่มาเอง เอาออกไม่ได้ · เอาออกได้เฉพาะชื่อที่เพิ่มด้วยปุ่มนี้ */
-var _heAll=[], _heBy={}, _heState='none', _heP=null, _heSel={add:[],rem:[]}, _heBusy=false, _heResent=false;
-var HE_COLS='id,delivery_id,bill,bill_date,edited_role,edited_at,reason,added,removed,helpers_before,helpers_after,pay_before,pay_after,trip_before,trip_after,time_overlaps,period_state';
+var _heAll=[], _heBy={}, _heBk={}, _heState='none', _heP=null, _heSel={add:[],rem:[]}, _heBusy=false, _heResent=false;
+var HE_COLS='id,delivery_id,bill,bill_date,edited_role,edited_at,reason,added,removed,helpers_before,helpers_after,pay_before,pay_after,trip_before,trip_after,time_overlaps,period_state,kind,changes,photos,booking_id';
 // คืน true = ข้อมูลเปลี่ยน · โหลดไม่ได้ = _heState 'err' (ไม่เดาว่า "ไม่มีการแก้")
 function loadHelperEdits(){
   if(_heP) return _heP;
@@ -4467,7 +4474,10 @@ function loadHelperEdits(){
         from+=step;
       }
       var ch=_heState!=='ok' || all.length!==_heAll.length;
-      _heAll=all; _heBy={}; all.forEach(function(e){ (_heBy[e.delivery_id]=_heBy[e.delivery_id]||[]).push(e); });
+      _heAll=all; _heBy={}; all.forEach(function(e){ if(e.delivery_id) (_heBy[e.delivery_id]=_heBy[e.delivery_id]||[]).push(e); });
+      // แก้เลขบิลตั้งแต่ยังไม่ออกรถ (มีแต่เลขใบจอง): ผูกกับบิลจัดส่งด้วยเลขล่าสุดของใบจองนั้น ไม่งั้นใบสรุป HR ไม่เห็น
+      var bk={}; _heBk={}; all.forEach(function(e){ if(e.booking_id){ var b=bk[e.booking_id]=bk[e.booking_id]||{l:[]}; b.bill=e.bill; b.id=+e.id; if(!e.delivery_id) b.l.push(e); } });
+      Object.keys(bk).forEach(function(k){ if(bk[k].l.length) _heBk[k]=bk[k]; });
       _heState='ok';
       heResendAlerts();
       return ch;
@@ -4480,24 +4490,33 @@ function loadHelperEdits(){
 async function heReload(){ if(_heP) await _heP; return loadHelperEdits(); }
 // บิลในเครื่องไม่ตรงกับประวัติล่าสุด = บิลในเครื่องเก่า (หลังแก้ด้วยปุ่มนี้ รายชื่อเปลี่ยนได้ทางเดียวคือปุ่มนี้)
 function heMismatch(rg){
-  return (records||[]).filter(function(r){ var l=heList(r.id); return l.length && r.date>=rg.start && r.date<=rg.end && (r.status||'active')!=='cancelled'
+  return (records||[]).filter(function(r){ var l=heList(r.id).filter(function(e){return e.kind==='helper';}); return l.length && r.date>=rg.start && r.date<=rg.end && (r.status||'active')!=='cancelled'
     && JSON.stringify(r.helpers||[])!==JSON.stringify(l[l.length-1].helpers_after||[]); });
 }
 // ใช้เตือนบนใบพิมพ์/สรุป: รวมบิลที่มีประวัติแก้ แต่เครื่องนี้ยังไม่มีบิลนั้นเลย
 function heStale(rg){
   var have={}; (records||[]).forEach(function(r){ have[r.id]=1; });
   var miss={}; _heAll.forEach(function(e){ if(!have[e.delivery_id] && e.bill_date>=rg.start && e.bill_date<=rg.end) miss[e.bill]=1; });
+  // เครื่องนี้ยังถือ "ค่าก่อนแก้" ของอิฐ/เครน/แรงงาน/วันที่ อยู่ = ยอดในเครื่องเก่า
+  (records||[]).forEach(function(r){
+    var l=heList(r.id), bn={brick:r.brickOn?(+r.brickQty||0):0,crane:!!r.crane,labor:!!r.labor};
+    [['date',r.date||''],['bonus',[bn.brick,bn.crane,bn.labor].join()]].forEach(function(x){
+      var h=l.filter(function(e){return e.changes&&e.changes[x[0]];}).map(function(e){ var c=e.changes[x[0]], f=function(v){ return x[0]==='bonus'?[v.brick,v.crane,v.labor].join():v; }; return {a:f(c.a),b:f(c.b),da:x[0]==='date'?c.a:r.date,db:x[0]==='date'?c.b:r.date}; });
+      if(h.length && h[h.length-1].b!==x[1] && h.some(function(c){return c.a===x[1];}) && h.some(function(c){ return (c.da>=rg.start&&c.da<=rg.end)||(c.db>=rg.start&&c.db<=rg.end); })) miss[r.bill]=1;
+    });
+  });
   return heMismatch(rg).map(function(r){return r.bill;}).concat(Object.keys(miss));
 }
 // ก่อนส่งยอดเข้าเงินเดือน: ดึงบิลล่าสุดจากฐาน แล้วค่อยโหลดประวัติ (ประวัติจึงใหม่กว่าหรือเท่าบิลเสมอ)
 async function heFreshForPay(rg){
+  await heReload(); var seen0=heSeen();   // ประวัติก่อน-หลังดึงบิลต้องเท่ากัน = ไม่มีใครแก้แทรก
   var res=await db.rpc('get_deliveries');
   if(res.error || !Array.isArray(res.data)) throw new Error('ดึงบิลล่าสุดไม่ได้ ยังไม่ได้ส่งยอด — เช็กเน็ตแล้วกดส่งใหม่');
   var fresh=mergeLocalOnly(mergePendingStep2(mergePendingPhotos(res.data.map(dbToRec))));
   records=fresh; _pendingFresh=null; try{ localStorage.setItem(KEY,JSON.stringify(fresh)); }catch(e){}
   await heReload();
   if(_heState!=='ok') throw new Error('โหลดประวัติการแก้ไขบิลไม่ได้ ยังไม่ได้ส่งยอด — เช็กเน็ตแล้วกดส่งใหม่');
-  if(heMismatch(rg).length) throw new Error('มีคนกำลังแก้บิลอยู่พอดี ยังไม่ได้ส่งยอด — รอสักครู่แล้วกดส่งใหม่');
+  if(heMismatch(rg).length || heSeen()!==seen0) throw new Error('มีคนกำลังแก้บิลอยู่พอดี ยังไม่ได้ส่งยอด — รอสักครู่แล้วกดส่งใหม่');
 }
 // ยอดที่กำลังจะส่ง ต่างจากที่โชว์ให้ตรวจบนจอไหม
 function hePayDiff(data,shown,nicks){
@@ -4509,19 +4528,28 @@ function heCell(id){
   if(_heState!=='ok') return '⚠️ โหลดประวัติการแก้ไขไม่ได้ ช่องนี้อาจไม่ครบ';
   return (heMismatch({start:'',end:'9999'}).some(function(r){return r.id===id;})?'⚠️ บิลนี้เพิ่งถูกแก้จากเครื่องอื่น ยอดในแถวนี้ยังเป็นของเดิม — เปิดแอปใหม่แล้วโหลดไฟล์อีกครั้ง | ':'')+heText(id);
 }
-function heList(id){ return _heBy[id]||[]; }
+function heList(id){
+  var l=_heBy[id]||[]; if(!Object.keys(_heBk).length) return l;
+  var r=(records||[]).filter(function(x){return x.id===id;})[0]; if(!r) return l;
+  var pre=[];
+  // เลขบิลห้ามซ้ำ → เจ้าของเลขหลังแก้ใบจอง = บิลแรกที่เปลี่ยนออกจากเลขนั้น · ไม่มีใครเปลี่ยน = บิลที่ใช้เลขนั้นอยู่
+  Object.keys(_heBk).forEach(function(k){ var q=_heBk[k];
+    var f=_heAll.filter(function(e){ return e.delivery_id && +e.id>q.id && ((e.changes||{}).bill||{}).a===q.bill; })[0];
+    if(f ? +f.delivery_id===+id : r.bill===q.bill) pre=pre.concat(q.l); });
+  return pre.length?pre.concat(l).sort(function(x,y){return x.id-y.id;}):l;
+}
 function heWho(e){ return e.edited_role==='owner'?'เจ้าของ':'แอดมิน'; }
 function heLabel(id){ var l=heList(id); return l.length?heWho(l[l.length-1])+'แก้ไขเพิ่มเติม':''; }
 function heWhat(e){
   var a=[]; if((e.added||[]).length) a.push('เพิ่มผู้ช่วย '+e.added.join(', ')); if((e.removed||[]).length) a.push('เอาผู้ช่วยออก '+e.removed.join(', '));
-  return a.join(' / ');
+  return a.concat(heFields(e)).join(' / ');
 }
 function heTime(t){
   var d=new Date(new Date(t).getTime()+7*3600000); if(isNaN(d)) return '-';   // เวลาไทยเสมอ ไม่ขึ้นกับเครื่อง
   var p=function(n){return ('0'+n).slice(-2);};
   return p(d.getUTCDate())+'/'+p(d.getUTCMonth()+1)+'/'+(d.getUTCFullYear()+543)+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes());
 }
-function heLine(e){ return heWho(e)+'แก้ไขเพิ่มเติม: '+heWhat(e)+' · '+heTime(e.edited_at)+' · เหตุผล: '+e.reason; }
+function heLine(e){ return heWho(e)+'แก้ไขเพิ่มเติม: '+heWhat(e)+' · '+heTime(e.edited_at)+(heWhy(e)?' · '+heWhy(e):''); }
 function heText(id){ return heList(id).map(heLine).join(' | '); }
 function heB(n){ n=Math.round((+n||0)*100)/100; return '฿'+n.toLocaleString('en-US',{maximumFractionDigits:2}); }
 // ยอดเดิม→ใหม่ ของทุกคนในบิล [{name, a, b}] (a/b = null คือไม่อยู่ในบิล)
@@ -4536,8 +4564,8 @@ function hePayChanged(e){ return hePay(e.pay_before,e.pay_after).some(function(p
 function heDetailHtml(id){
   return (_heState==='err'?'<div style="font-size:12px;color:var(--red);margin:6px 0">⚠️ โหลดประวัติการแก้ไขไม่ได้ ป้ายแก้ไขเพิ่มเติมอาจไม่ครบ</div>':'')+heList(id).map(function(e){
     return '<div style="background:var(--amber-bg);border:0.5px solid #fac775;border-radius:8px;padding:9px 10px;font-size:12.5px;color:var(--amber);margin:6px 0;line-height:1.5">✏️ <b>'
-      +heWho(e)+'แก้ไขเพิ่มเติม</b>: '+escH(heWhat(e))+'<br>'+heTime(e.edited_at)+' · เหตุผล: '+escH(e.reason)
-      +'<br>'+escH(hePayText(e.pay_before,e.pay_after))+' · รวม '+heB(e.trip_before)+'→'+heB(e.trip_after)+'</div>';
+      +heWho(e)+'แก้ไขเพิ่มเติม</b>: '+escH(heWhat(e))+'<br>'+heTime(e.edited_at)+' · '+escH(heWhy(e))+evBtn(e)
+      +(hePayChanged(e)?'<br>'+escH(hePayText(e.pay_before,e.pay_after))+' · รวม '+heB(e.trip_before)+'→'+heB(e.trip_after):'')+'</div>';
   }).join('');
 }
 function renderHelperLog(){
@@ -4546,8 +4574,8 @@ function renderHelperLog(){
   if(!_heAll.length){ el.innerHTML='<div style="font-size:13px;color:var(--t2)">ยังไม่มี</div>'; return; }
   el.innerHTML=_heAll.slice(-50).reverse().map(function(e){
     return '<div style="padding:8px 0;border-bottom:0.5px solid var(--border);font-size:13px;line-height:1.5"><b style="font-family:monospace;color:var(--blue)">'+escH(e.bill)+'</b> '+escH(heWhat(e))
-      +'<div style="font-size:11.5px;color:var(--t2)">'+heWho(e)+' · '+heTime(e.edited_at)+' · '+escH(hePayText(e.pay_before,e.pay_after))+'</div>'
-      +'<div style="font-size:11.5px;color:var(--amber)">เหตุผล: '+escH(e.reason)+'</div></div>';
+      +'<div style="font-size:11.5px;color:var(--t2)">'+heWho(e)+' · '+heTime(e.edited_at)+' · '+(hePayChanged(e)?escH(hePayText(e.pay_before,e.pay_after)):'ค่าเที่ยวไม่เปลี่ยน')+(e.kind==='queue_bill'?' · แก้จากหน้าจองคิว':'')+'</div>'
+      +'<div style="font-size:11.5px;color:var(--amber)">'+escH(heWhy(e))+evBtn(e)+'</div></div>';
   }).join('');
 }
 // บิลที่แก้ ในรอบตัดยอด (เฉพาะบิลที่นับเงินจริง) [{r, edits}]
@@ -4558,17 +4586,18 @@ function heInCycle(rg){
 function heSummaryHtml(rg){
   if(_heState!=='ok') return '<div style="background:#fdecec;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#991c1c;margin-bottom:8px">⚠️ โหลดประวัติการแก้ไขบิลไม่ได้ — ป้าย "แอดมินแก้ไขเพิ่มเติม" อาจไม่ครบ เช็กเน็ตแล้วเลือกงวดใหม่ก่อนพิมพ์/ส่งยอด</div>';
   if(heStale(rg).length) return '<div style="background:#fdecec;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#991c1c;margin-bottom:8px">⚠️ ยอดในเครื่องนี้ยังไม่ใช่ล่าสุด ('+escH(heStale(rg).join(', '))+' เพิ่งถูกแก้จากเครื่องอื่น) — ปิดแล้วเปิดแอปใหม่ก่อนพิมพ์/ส่งยอด</div>';
-  var l=heInCycle(rg); if(!l.length) return '';
+  var l=heInCycle(rg).concat(heMovedOut(rg).map(function(e){ return {r:{bill:e.bill+' (ย้ายวันที่ออกจากรอบนี้)'},edits:[e]}; })); if(!l.length) return '';
   return '<div style="background:#fff7e6;border:1px solid #fac775;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#8a4d00;margin-bottom:8px;line-height:1.55"><b>✏️ บิลที่แก้ไขเพิ่มเติม ('+l.length+' บิล)</b>'
-    +l.map(function(x){ return x.edits.map(function(e){ return '<div style="border-top:0.5px dashed #ecdfc0;margin-top:5px;padding-top:5px"><b>'+escH(x.r.bill)+'</b> · '+escH(heLine(e))+'<br>'+escH(hePayText(e.pay_before,e.pay_after))+'</div>'; }).join(''); }).join('')+'</div>';
+    +l.map(function(x){ return x.edits.map(function(e){ return '<div style="border-top:0.5px dashed #ecdfc0;margin-top:5px;padding-top:5px"><b>'+escH(x.r.bill)+'</b> · '+escH(heLine(e))+evBtn(e)+(hePayChanged(e)?'<br>'+escH(hePayText(e.pay_before,e.pay_after)):'')+'</div>'; }).join(''); }).join('')+'</div>';
 }
-function hePrintTable(rg,esc){
+function hePrintTable(rg,esc,urls){
   if(_heState!=='ok') return '';
-  var l=heInCycle(rg); if(!l.length) return '';
+  var l=heInCycle(rg).concat(heMovedOut(rg).map(function(e){ return {r:{date:((e.changes||{}).date||{}).a||e.bill_date,bill:e.bill+' (ย้ายวันที่ออกจากรอบนี้)'},edits:[e]}; }));
+  var pic=function(e){ return (e.photos||[]).map(function(p,i){ return urls&&urls[p]?'<a href="'+esc(urls[p])+'" target="_blank" rel="noopener"><img src="'+esc(urls[p])+'" alt="รูปหลักฐาน '+(i+1)+'" style="height:90px;margin:4px 4px 0 0;border:1px solid #bbb"></a>':' [เปิดรูปไม่ได้]'; }).join(''); }; if(!l.length) return '';
   var rows='';
   l.forEach(function(x){ x.edits.forEach(function(e){
-    rows+='<tr><td class="c">'+esc(tripThDate(x.r.date))+'</td><td>'+esc(x.r.bill)+'</td><td><b>'+heWho(e)+'</b> '+esc(heWhat(e))+'<br>'+esc(heTime(e.edited_at))+'<br>เหตุผล: '+esc(e.reason)+'</td><td>'
-      +hePay(e.pay_before,e.pay_after).map(function(p){ return esc(p.name)+': '+(p.a===null?'ไม่มี':heB(p.a))+' → '+(p.b===null?'เอาออก':heB(p.b)); }).join('<br>')
+    rows+='<tr><td class="c">'+esc(tripThDate(x.r.date))+'</td><td>'+esc(x.r.bill)+'</td><td><b>'+heWho(e)+'</b> '+esc(heWhat(e))+'<br>'+esc(heTime(e.edited_at))+'<br>'+esc(heWhy(e))+((e.photos||[]).length?'<br>'+pic(e):'')+'</td><td>'
+      +(!hePayChanged(e)?((e.changes||{}).date?'ยอดต่อบิลเท่าเดิม':'ค่าเที่ยวไม่เปลี่ยน'):hePay(e.pay_before,e.pay_after).map(function(p){ return esc(p.name)+': '+(p.a===null?'ไม่มี':heB(p.a))+' → '+(p.b===null?'เอาออก':heB(p.b)); }).join('<br>'))
       +'</td><td class="r">'+heB(e.trip_before)+' → '+heB(e.trip_after)+'</td></tr>'; }); });
   return '<h2 style="font-size:15px;margin:24px 0 4px;color:#8a4d00">✏️ บิลที่แก้ไขเพิ่มเติม ('+l.length+' บิล)</h2>'
     +'<table class="edt"><thead><tr><th class="c">วันที่บิล</th><th>เลขบิล</th><th>ใครแก้ / แก้อะไร</th><th>ยอดเดิม → ใหม่ (รายคน)</th><th class="r">รวมบิล</th></tr></thead><tbody>'+rows+'</tbody></table>'
@@ -4578,7 +4607,7 @@ function hePrintTable(rg,esc){
 async function heCheckResend(ym,rg,data){
   var el=document.getElementById('prResend');
   try{
-    var ppl={}; heInCycle(rg).forEach(function(x){ x.edits.forEach(function(e){ hePay(e.pay_before,e.pay_after).forEach(function(p){ ppl[p.name]=1; }); }); });
+    var ppl={}; heMovedOut(rg).forEach(function(e){ (e.pay_before||[]).forEach(function(p){ ppl[p.name]=1; }); }); heInCycle(rg).forEach(function(x){ x.edits.forEach(function(e){ if(hePayChanged(e)||(e.changes||{}).date) hePay(e.pay_before,e.pay_after).forEach(function(p){ ppl[p.name]=1; }); }); });
     var names=Object.keys(ppl); if(!names.length || !db) return;
     var q=await db.from('trip_pay_proposals').select('employee_id,amount,trips,status').eq('ym',ym).eq('source','delivery');
     if(q.error) throw new Error(q.error.message);
@@ -4595,6 +4624,75 @@ async function heCheckResend(ym,rg,data){
     el.innerHTML=bad.length?'<div style="background:#991c1c;color:#fff;border-radius:10px;padding:11px 13px;font-size:13px;margin-bottom:8px;line-height:1.55"><b>🔁 มีบิลที่แก้หลังส่งยอดแล้ว ต้องกดส่งยอดใหม่</b><br>'+escH(bad.join(' · '))
       +(rev?'<br>⚠️ ฝ่ายเงินเดือนรับยอดเดิมไปแล้ว ส่งใหม่แล้วต้องบอกให้ <b>แก้รายการเดิม</b> อย่าบวกเพิ่มอีกรายการ (จะจ่ายซ้ำ)':'')+'</div>':'';
   }catch(e){ console.warn('heCheckResend',e); if(el) el.innerHTML='<div style="background:#fdecec;color:#991c1c;border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:8px">⚠️ เช็กไม่ได้ว่ายอดที่ส่งไว้ตรงกับบิลล่าสุดไหม — เช็กเน็ตแล้วเลือกงวดใหม่</div>'; }
+}
+
+/* ── 📎 เหตุผล หรือ รูปหลักฐาน (v1.31 · คุณหลิงสั่ง 26 ธ.ค. 69): ต้องมีอย่างน้อย 1 อย่าง ฐานตรวจซ้ำทุกครั้ง
+   รูปเก็บถังส่วนตัว 'edit-evidence' แยกจากรูปก่อน/หลังส่ง ลูกค้าไม่เห็น · เปิดดูด้วยลิงก์ชั่วคราว ── */
+var EV_BUCKET='edit-evidence', EV_MAX=5, _ev=[], _evGen=0, _evBusy=0;   // _ev = รูปที่เลือกไว้ในหน้าต่างแก้บิล (dataURL)
+function evReset(){ _ev=[]; _evGen++; _evBusy=0; evRender(); }
+function evRender(){
+  var el=document.getElementById('editEvList'); if(!el) return;
+  el.innerHTML=_ev.map(function(d,i){ return '<div style="position:relative"><img src="'+d+'" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:0.5px solid var(--border2)"><button type="button" onclick="_ev.splice('+i+',1);evRender()" style="position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;border:none;background:var(--red);color:#fff;font-size:12px;line-height:22px;padding:0">✕</button></div>'; }).join('');
+}
+function evShrink(file){
+  return new Promise(function(ok,no){
+    var u=URL.createObjectURL(file), im=new Image();
+    im.onload=function(){ try{ ok(_squeezePhoto(im)); }catch(e){ no(e); } URL.revokeObjectURL(u); };
+    im.onerror=function(){ URL.revokeObjectURL(u); no(new Error('เปิดรูปนี้ไม่ได้')); };
+    im.src=u;
+  });
+}
+async function evPick(inp){
+  var fs=Array.prototype.slice.call(inp.files||[]), g=_evGen; inp.value=''; _evBusy++;
+  for(var i=0;i<fs.length;i++){
+    if(_ev.length>=EV_MAX){ toast('err','แนบได้ไม่เกิน '+EV_MAX+' รูป'); break; }
+    try{ var d=await evShrink(fs[i]); if(_evGen!==g) return; _ev.push(d); evRender(); }catch(e){ if(_evGen!==g) return; toast('err','❌ '+((e&&e.message)||e)); }
+  }
+  if(_evGen===g) _evBusy--;
+}
+// คืนที่อยู่รูปในถัง · อัปไม่ขึ้นแม้รูปเดียว = โยน error ไม่บันทึกการแก้
+async function evUpload(id,list){
+  var out=[];
+  for(var i=0;i<list.length;i++){
+    var bin=atob(list[i].split(',')[1]), u=new Uint8Array(bin.length); for(var k=0;k<bin.length;k++) u[k]=bin.charCodeAt(k);
+    var h=Array.prototype.map.call(new Uint8Array(await crypto.subtle.digest('SHA-256',u)),function(x){ return ('0'+x.toString(16)).slice(-2); }).join('');
+    var p=id+'/'+h+'.jpg', r=await db.storage.from(EV_BUCKET).upload(p,new Blob([u],{type:'image/jpeg'}),{upsert:false,contentType:'image/jpeg'});
+    if(r.error && !/already exists|duplicate|409/i.test([r.error.message,r.error.error,r.error.statusCode].join(' '))) throw new Error('อัปรูปหลักฐานไม่สำเร็จ ยังไม่ได้บันทึก — เช็กเน็ตแล้วกดใหม่');
+    out.push(p);
+  }
+  return out;
+}
+function evCheck(reason){
+  if(_evBusy){ toast('err','กำลังเตรียมรูป รอสักครู่'); return false; }
+  if(!_ev.length && reason.length<3){ toast('err','ใส่เหตุผล (อย่างน้อย 3 ตัวอักษร) หรือแนบรูปหลักฐานก่อน ถึงจะบันทึกได้'); return false; }
+  return true;
+}
+async function evUrls(paths){
+  var m={};
+  await Promise.all((paths||[]).map(async function(p){ try{ var r=await db.storage.from(EV_BUCKET).createSignedUrl(p,3600); if(r.data&&r.data.signedUrl) m[p]=r.data.signedUrl; }catch(e){ console.warn('evUrls',e); } }));
+  return m;
+}
+async function evOpen(editId){
+  var e=_heAll.filter(function(x){return +x.id===+editId;})[0]; if(!e||!db) return;
+  var m=await evUrls(e.photos), l=(e.photos||[]).map(function(p){return m[p];}).filter(Boolean);
+  if(!l.length){ toast('err','เปิดรูปหลักฐานไม่ได้ เช็กเน็ตแล้วลองใหม่'); return; }
+  openLboxArr(l,0);
+}
+function evBtn(e){ return (e.photos||[]).length?' <button type="button" onclick="event.stopPropagation();evOpen('+(+e.id)+')" style="font-size:12px;font-weight:700;color:var(--blue);background:none;border:none;text-decoration:underline;padding:2px 4px;cursor:pointer;font-family:inherit">📎 ดูรูปหลักฐาน</button>':''; }
+function heWhy(e){ return [e.reason?'เหตุผล: '+e.reason:'',(e.photos||[]).length?'มีรูปหลักฐาน '+e.photos.length+' รูป':''].filter(Boolean).join(' · '); }
+function heFields(e){
+  var c=e.changes||{}, a=[], L={bill:'เลขบิล',dest:'ปลายทาง',note:'หมายเหตุ',date:'วันที่'}, v=function(k,x){ return x===''||x==null?'(ว่าง)':(k==='date'?tripThDate(x):x); };
+  Object.keys(L).forEach(function(k){ if(c[k]) a.push('แก้'+L[k]+' '+v(k,c[k].a)+' → '+v(k,c[k].b)); });
+  if(c.bonus){ var x=c.bonus.a||{}, y=c.bonus.b||{}, yn=function(t){return t?'ใช้':'ไม่ใช้';};
+    if(x.brick!==y.brick) a.push('แก้อิฐ '+(+x.brick||0).toLocaleString()+' → '+(+y.brick||0).toLocaleString()+' ก้อน');
+    if(x.crane!==y.crane) a.push('แก้เครน '+yn(x.crane)+' → '+yn(y.crane)); if(x.labor!==y.labor) a.push('แก้แรงงาน '+yn(x.labor)+' → '+yn(y.labor)); }
+  return a;
+}
+// บิลที่ถูกแก้วันที่ย้ายออกจากรอบนี้ (ไม่อยู่ในยอดแล้ว แต่ HR ต้องเห็นว่าหายไปเพราะอะไร)
+function heMovedOut(rg){
+  var now={}; (records||[]).forEach(function(r){ now[r.id]=r.date; });
+  var ids={}; _heAll.forEach(function(e){ var d=(e.changes||{}).date; if(e.delivery_id && d && d.a>=rg.start && d.a<=rg.end){ var n=now[e.delivery_id]||d.b; if(n<rg.start||n>rg.end) ids[e.delivery_id]=1; } });
+  return _heAll.filter(function(e){ return ids[e.delivery_id]; });   // ทุกครั้งที่แก้บิลนั้น ไม่ใช่แค่ครั้งล่าสุด
 }
 
 /* ── ช่องผู้ช่วยในหน้าต่างแก้บิล ── */
@@ -4617,7 +4715,7 @@ function heRenderChips(){
   });
   el.innerHTML=h;
   document.getElementById('editHelperNote').innerHTML = heChanged()
-    ? '<b style="color:var(--orange)">'+escH([_heSel.add.length?'จะเพิ่ม '+_heSel.add.join(', '):'', _heSel.rem.length?'จะเอาออก '+_heSel.rem.join(', '):''].filter(Boolean).join(' · '))+'</b><br>ใส่เหตุผลแล้วกดบันทึก ระบบจะโชว์ยอดเดิม → ใหม่ให้ดูก่อนใส่ PIN'
+    ? '<b style="color:var(--orange)">'+escH([_heSel.add.length?'จะเพิ่ม '+_heSel.add.join(', '):'', _heSel.rem.length?'จะเอาออก '+_heSel.rem.join(', '):''].filter(Boolean).join(' · '))+'</b><br>ใส่เหตุผลหรือแนบรูป แล้วกดบันทึก ระบบจะโชว์ยอดเดิม → ใหม่ให้ดูก่อนใส่ PIN'
     : (cur.length?'🔒 = คนขับใส่มาเอง เอาออกไม่ได้':'บิลนี้ยังไม่มีผู้ช่วย');
 }
 function heToggle(n){
@@ -4635,9 +4733,14 @@ function editOtherChanged(r){
 function heErr(d){
   var m={
     bad_pin:'❌ PIN ไม่ถูก (ต้องเป็น PIN แอดมินจัดส่ง หรือ PIN เจ้าของ)',
-    bad_reason:'❌ เหตุผลต้องยาว 3–200 ตัวอักษร',
+    bad_reason:'❌ เหตุผลยาวเกิน 200 ตัวอักษร',
+    need_reason_or_photo:'❌ ต้องใส่เหตุผล (อย่างน้อย 3 ตัวอักษร) หรือแนบรูปหลักฐาน อย่างน้อย 1 อย่าง',
+    bad_photo:'❌ รูปหลักฐานยังขึ้นระบบไม่สำเร็จ ยังไม่ได้บันทึก — ลองแนบใหม่',
+    too_many_photos:'❌ แนบรูปได้ไม่เกิน 5 รูป',
+    dup_bill:'❌ เลขบิลนี้มีอยู่แล้วในระบบ', bad_bill:'❌ เลขบิลไม่ถูกรูปแบบ (ห้ามมีช่องว่างหรือเครื่องหมายแปลก ๆ)', bad_date:'❌ วันที่ไม่ถูกต้อง (เช่น 22/05/2569)',
+    no_change:'ยังไม่ได้แก้อะไร', upk_dest:'❌ ใส่หรือเอาคำว่า UPK ออกจากปลายทางไม่ได้ เพราะค่าเที่ยวพื้นฐานจะเปลี่ยน — ให้ยกเลิกบิลแล้วลงใหม่เป็นประเภทที่ถูก',
     not_found:'❌ ไม่พบบิลนี้ในระบบ (อาจยังไม่ขึ้นระบบ) รอซิงค์แล้วลองใหม่',
-    cancelled:'❌ บิลที่ยกเลิกแล้ว แก้ผู้ช่วยไม่ได้',
+    cancelled:'❌ บิลที่ยกเลิกแล้ว แก้ไม่ได้',
     is_driver:'❌ '+(d.name||'')+' เป็นคนขับของบิลนี้อยู่แล้ว',
     dup:'❌ '+(d.name||'')+' อยู่ในบิลนี้แล้ว (อาจมีคนเพิ่มไปก่อน)',
     not_staff:'❌ '+(d.name||'')+' ไม่อยู่ในรายชื่อผู้ช่วยปัจจุบัน',
@@ -4693,14 +4796,15 @@ function hePinBox(p,submit){
 async function heSave(id,reason){
   if(_heBusy) return; _heBusy=true;
   try{
-    if(reason.length<3){ toast('err','เหตุผลสั้นไป ใส่อย่างน้อย 3 ตัวอักษร'); return; }
+    if(!evCheck(reason)) return;
     if(!db){ toast('err','📶 ยังเชื่อมต่อระบบไม่ได้ ลองใหม่อีกครั้ง'); return; }
     var args={p_id:id,p_add:_heSel.add.slice(),p_remove:_heSel.rem.slice()}, pv;
     try{ pv=(await dbRun(db.rpc('delivery_edit_helpers',args),'ดูยอดก่อนบันทึก')).data||{}; }
     catch(e){ toast('err','❌ '+((e&&e.message)||e)); return; }
     if(!pv.ok){ alert(heErr(pv)); if(pv.error==='dup'||pv.error==='not_removable'){ closeEditModal(); refreshFromCloud(); } return; }
+    var ph; try{ ph=await evUpload(id,_ev.slice()); }catch(e){ toast('err','❌ '+((e&&e.message)||e)); return; }
     var res=await hePinBox(pv,async function(pin){
-      var r=await db.rpc('delivery_edit_helpers',Object.assign({},args,{p_reason:reason,p_token:pv.token,p_pin:pin}));
+      var r=await db.rpc('delivery_edit_helpers',Object.assign({},args,{p_reason:reason,p_token:pv.token,p_pin:pin,p_photos:ph}));
       if(r.error) return {err:'❌ ไม่แน่ใจว่าบันทึกแล้วหรือยัง ('+(r.error.message||'เน็ตหลุด')+') — ปิดแล้วเปิดบิลนี้ดูก่อน'};
       var d=r.data||{};
       return d.ok?d:{err:heErr(d)};
@@ -4723,10 +4827,10 @@ async function heSave(id,reason){
 }
 /* ── Telegram กลุ่มจัดส่ง: จองสิทธิ์ที่ฐานก่อน (กันส่งซ้ำ) ถึงจริงแล้วค่อยบันทึกเลขข้อความ · ส่งไม่ถึง = ลองใหม่ตอนเปิดแอป ── */
 function heTgText(e){
-  return '✏️ <b>'+heWho(e)+'แก้ไขผู้ช่วยในบิลจัดส่ง</b>\n🧾 บิล: <b>'+escH(e.bill)+'</b> ('+escH(e.bill_date?tripThDate(e.bill_date):'-')+')\n👤 '+escH(heWhat(e))
-    +'\n💰 '+escH(hePayText(e.pay_before,e.pay_after))+'\nรวมบิล '+heB(e.trip_before)+' → <b>'+heB(e.trip_after)+'</b>\n📝 เหตุผล: '+escH(e.reason)+'\n🕐 '+heTime(e.edited_at)
+  return '✏️ <b>'+heWho(e)+'แก้ไขบิลจัดส่ง</b>\n🧾 บิล: <b>'+escH(e.bill)+'</b> ('+escH(e.bill_date?tripThDate(e.bill_date):'-')+')\n✏️ '+escH(heWhat(e))
+    +(hePayChanged(e)?'\n💰 '+escH(hePayText(e.pay_before,e.pay_after))+'\nรวมบิล '+heB(e.trip_before)+' → <b>'+heB(e.trip_after)+'</b>':'')+'\n📝 '+escH(heWhy(e))+'\n🕐 '+heTime(e.edited_at)
     +(e.time_overlaps||[]).map(function(o){ return '\n⏰ '+escH(o.name)+' มีบิล '+escH(o.bill)+' เวลาทับกัน'; }).join('')
-    +(hePayChanged(e)&&e.period_state!=='open'?(e.period_state==='paid'?'\n⛔ งวดนี้จ่าย/อนุมัติแล้ว ยอดไม่ถูกจ่ายเพิ่มเอง':'\n🔁 งวดนี้ส่งยอดเข้าเงินเดือนแล้ว ต้องกดส่งยอดใหม่'):'');
+    +((hePayChanged(e)||(e.changes||{}).date)&&e.period_state!=='open'?(e.period_state==='paid'?'\n⛔ งวดนี้จ่าย/อนุมัติแล้ว ยอดไม่ถูกจ่ายเพิ่มเอง':'\n🔁 งวดนี้ส่งยอดเข้าเงินเดือนแล้ว ต้องกดส่งยอดใหม่'):'');
 }
 async function heSendAlert(e){
   try{
@@ -4745,7 +4849,7 @@ async function heSendAlert(e){
 async function heResendAlerts(){
   if(_heResent || _heBusy) return; _heResent=true;   // กันรันซ้อนเท่านั้น จบแล้วรีเฟรชครั้งหน้าลองใหม่ได้
   try{
-    var now=Date.now(), l=_heAll.filter(function(e){ var a=now-new Date(e.edited_at).getTime(); return a>150000 && a<7*86400000; });
+    var now=Date.now(), l=_heAll.filter(function(e){ var a=now-new Date(e.edited_at).getTime(); return e.kind!=='queue_bill' && a>150000 && a<7*86400000; });
     if(!l.length) return;
     var r=await db.from('delivery_helper_edit_alerts').select('edit_id,message_id').in('edit_id',l.map(function(e){return e.id;}));
     if(r.error) return;
@@ -4763,120 +4867,50 @@ function closeEditModal(){
 
 async function confirmEdit(){
   var reason = document.getElementById('editReason').value.trim();
-  if(!reason){ toast('err','กรุณาระบุเหตุผลการแก้ไข'); return; }
-
-  var idx = records.findIndex(function(r){return r.id===_editTarget;});
-  if(idx<0){ closeEditModal(); return; }
-
-  var r = records[idx];
-  // v1.30: เปลี่ยนผู้ช่วย = ทางแยก (ดูยอดก่อน → PIN → ฐานคิดเงินเอง) บันทึกทีละอย่างกันบันทึกค้างครึ่งเดียว
+  if(!evCheck(reason)) return;
+  var id=_editTarget, r=records.find(function(x){return x.id===id;});
+  if(!r){ closeEditModal(); return; }
+  // เปลี่ยนผู้ช่วย = ทางแยก (ดูยอดก่อน → PIN → ฐานคิดเงินเอง) บันทึกทีละอย่างกันบันทึกค้างครึ่งเดียว
   if(heChanged()){
     if(editOtherChanged(r)){ alert('แก้ทีละอย่างครับ\n\nบิลนี้แก้ทั้งผู้ช่วยและช่องอื่นพร้อมกันอยู่\nกรุณาบันทึกเฉพาะผู้ช่วยก่อน (คืนช่องอื่นเป็นค่าเดิม) แล้วค่อยเปิดมาแก้ช่องอื่นอีกรอบ'); return; }
-    return heSave(_editTarget, reason);
+    return heSave(id, reason);
   }
-  var oldBill = r.bill;
-  var oldDest = r.dest;
-  var oldNote = r.note;
-  var oldDate = r.date;
-
-  // Parse Thai date back to ISO
-  var newDateStr = document.getElementById('editDate').value.trim();
-  var newDateISO = r.date; // default keep
-  if(newDateStr.match(/^\d{2}\/\d{2}\/\d{4}$/)){
-    var dp = newDateStr.split('/');
-    var y = parseInt(dp[2])-543;
-    newDateISO = y+'-'+dp[1]+'-'+dp[0];
-  }
-
-  // Apply changes
-  var newBill = document.getElementById('editBill').value.trim().toUpperCase()||r.bill;
-  var newDest = document.getElementById('editDest').value.trim();
-  var newNote = document.getElementById('editNote').value.trim();
-  var editedAt = new Date().toISOString();   // v1.18: ใช้ค่าเดียวกันทั้งฝั่งคลาวด์และในเครื่อง
-  var changes = [];                          // v1.19: ประกาศไว้บนสุด เพราะฝั่งโบนัสเติมรายการก่อน
-
-  /* v1.17: ส่งขึ้นระบบให้สำเร็จก่อน ค่อยแก้ในเครื่อง — ถ้าไม่สำเร็จโมดอลยังเปิดอยู่ กดบันทึกซ้ำได้เลย */
-  if(db){
+  if(_heBusy) return;
+  var v=function(i){ return document.getElementById(i).value.trim(); }, ch={}, put=function(k,a,b){ if(a!==b) ch[k]={from:a,to:b}; };
+  put('bill', r.bill||'', v('editBill').toUpperCase()||r.bill||'');
+  if(v('editDest')!==String(r.dest||'').trim()) put('dest', r.dest||'', v('editDest'));
+  if(v('editNote')!==String(r.note||'').trim()) put('note', r.note||'', v('editNote'));
+  var ds=v('editDate'), dm=ds.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if(ds && !dm){ toast('err','❌ วันที่ไม่ถูกต้อง (เช่น 22/05/2569)'); return; }
+  if(dm) put('date', r.date||'', (+dm[3]-543)+'-'+dm[2]+'-'+dm[1]);
+  if(editBonusChanged()){ var bv=editBonusValues();
+    ch.bonus={from:{brick:r.brickOn?(+r.brickQty||0):0,crane:!!r.crane,labor:!!r.labor}, to:{brick:bv.brickQty,crane:bv.crane,labor:bv.labor}}; }
+  if(!Object.keys(ch).length){ toast('err','ยังไม่ได้แก้อะไร'); return; }
+  if(!db){ toast('err','📶 ยังเชื่อมต่อระบบไม่ได้ ลองใหม่อีกครั้ง'); return; }
+  _heBusy=true;
+  var btn=document.querySelector('#editModal .btn-primary'); if(btn){ btn.disabled=true; btn.textContent='⏳ กำลังบันทึก...'; }
+  try{
+    var res;
     try{
-      await dbRun(db.rpc('update_delivery',{rec_id:_editTarget,updates:{bill:newBill,dest:newDest,note:newNote,date:newDateISO,last_edited_by:currentRole,last_edited_at:editedAt}}),'แก้ไขบิล');
-    }catch(e){
-      console.warn('Edit cloud sync failed:', e);
-      toast('err','❌ แก้ไขไม่สำเร็จ ยังไม่ขึ้นระบบ ('+((e&&e.message)||e)+') — เช็คเน็ตแล้วกดบันทึกใหม่');
-      return;
+      var ph=await evUpload(id,_ev.slice());
+      res=(await dbRun(db.rpc('delivery_edit_bill',{p_id:id,p_changes:ch,p_reason:reason,p_photos:ph}),'แก้ไขบิล')).data||{};
+    }catch(e){ toast('err','❌ แก้ไขไม่สำเร็จ: '+((e&&e.message)||e)); return; }
+    if(!res.ok){
+      alert(res.error==='stale'?'❌ บิลนี้เพิ่งถูกแก้จากเครื่องอื่น ยังไม่ได้บันทึก — ระบบจะโหลดข้อมูลใหม่ เปิดบิลแล้วแก้อีกครั้ง':heErr(res));
+      if(res.error==='stale'){ closeEditModal(); refreshFromCloud(); } return;
     }
-  }
-
-  /* 💰 v1.19: ค่าเที่ยว/โบนัสเปลี่ยน -> ให้ DB คิดเงินใหม่แล้วรับค่ากลับมาใช้
-     (ไม่ส่งยอดเงินขึ้นไปเอง กันคนแก้ตัวเลขในหน้าเว็บแล้วยิงตรง) */
-  var _bonusMsg = '';
-  if(db && editBonusChanged()){
-    var bv = editBonusValues();
-    var bOld = {brickOn:!!r.brickOn, brickQty:+r.brickQty||0, crane:!!r.crane, labor:!!r.labor, tripTotal:+r.tripTotal||0};
-    try{
-      var bres = await dbRun(db.rpc('update_delivery_bonus',{
-        rec_id: _editTarget,
-        p_brick_on: bv.brickOn,
-        p_brick_qty: bv.brickQty,
-        p_crane: bv.crane,
-        p_labor: bv.labor,
-        p_edited_by: currentRole
-      }),'แก้ค่าเที่ยว/โบนัส');
-      var nb = bres && bres.data;
-      if(!nb) throw new Error('ระบบไม่ได้ส่งยอดใหม่กลับมา');
-      records[idx].brickOn     = nb.brickOn;
-      records[idx].brickQty    = nb.brickQty;
-      records[idx].brickTotal  = +nb.brickTotal;
-      records[idx].brickPP     = +nb.brickPP;
-      records[idx].crane       = nb.crane;
-      records[idx].labor       = nb.labor;
-      records[idx].extraPP     = +nb.extraPP;
-      records[idx].driverTotal = +nb.driverTotal;
-      records[idx].helperTotal = +nb.helperTotal;
-      records[idx].tripTotal   = +nb.tripTotal;
-      if(bOld.brickQty !== nb.brickQty || bOld.brickOn !== nb.brickOn) changes.push('อิฐ: '+(bOld.brickOn?bOld.brickQty+' ก้อน':'ไม่มี')+' → '+(nb.brickOn?nb.brickQty+' ก้อน':'ไม่มี'));
-      if(bOld.crane !== nb.crane) changes.push('เครน: '+(bOld.crane?'ใช่':'ไม่')+' → '+(nb.crane?'ใช่':'ไม่'));
-      if(bOld.labor !== nb.labor) changes.push('ลงของ: '+(bOld.labor?'ใช่':'ไม่')+' → '+(nb.labor?'ใช่':'ไม่'));
-      changes.push('ค่าเที่ยว: ฿'+bOld.tripTotal.toFixed(0)+' → ฿'+(+nb.tripTotal).toFixed(0));
-      _bonusMsg = ' (ค่าเที่ยว ฿'+(+nb.tripTotal).toFixed(0)+')';
-    }catch(e){
-      console.warn('Bonus edit failed:', e);
-      toast('err','❌ แก้ค่าเที่ยวไม่สำเร็จ ('+((e&&e.message)||e)+') — ข้อมูลเงินยังเป็นค่าเดิม กดบันทึกใหม่ได้');
-      return;
-    }
-  }
-
-  records[idx].bill = newBill;
-  records[idx].dest = newDest;
-  records[idx].note = newNote;
-  records[idx].date = newDateISO;
-  records[idx].lastEditedBy = currentRole;
-  records[idx].lastEditedAt = editedAt;
-  records[idx].lastEditReason = reason;
-
-  // Save edit log
-  var logs = JSON.parse(localStorage.getItem('kmmh_restore_logs')||'[]');
-  if(newBill !== oldBill) changes.push('เลขบิล: '+oldBill+' → '+newBill);
-  if(newDest !== oldDest) changes.push('ปลายทาง: "'+oldDest+'" → "'+newDest+'"');
-  if(newDateISO !== oldDate) changes.push('วันที่: '+oldDate+' → '+newDateISO);
-  if(newNote !== oldNote) changes.push('หมายเหตุ แก้ไข');
-
-  logs.unshift({
-    bill: newBill,
-    action: 'edit',
-    role: currentRole,
-    reason: reason,
-    changes: changes.join(', ')||'ไม่มีการเปลี่ยนแปลง',
-    timestamp: new Date().toISOString(),
-    datetime: new Date().toLocaleString('th-TH')
-  });
-  localStorage.setItem('kmmh_restore_logs', JSON.stringify(logs));
-
-  save();
-
-  closeEditModal();
-  renderHistory();
-  renderAdmin();
-  toast('ok','✓ แก้ไขบิล '+newBill+' สำเร็จ'+_bonusMsg);
+    var rec=records.find(function(x){return x.id===id;});
+    if(rec){ Object.assign(rec,res.row); rec.lastEditedBy=res.role; rec.lastEditedAt=res.at; save(); }
+    _pendingFresh=null;   // ข้อมูลที่ดึงมาพักไว้ก่อนบันทึก = เก่ากว่าแล้ว ห้ามเอามาทับ
+    await heReload();
+    closeEditModal(); renderHistory(); renderAdmin();
+    if(window._prData && (document.getElementById('prMonth')||{}).value) renderPayrollPreview();
+    toast('ok','✓ แก้ไขบิล '+res.row.bill+' สำเร็จ'+(res.changes.bonus?' (ค่าเที่ยว '+heB(res.row.tripTotal)+')':''));
+    if(res.needResend) alert('🔁 งวดนี้ส่งยอดเข้าเงินเดือนไปแล้ว ต้องกดส่งยอดใหม่\n(แอดมิน → ค่าเที่ยว→Payroll → ส่งยอดเข้า Payroll)');
+    var ed=heList(id).filter(function(e){return e.id===res.editId;})[0];
+    if(ed && !(await heSendAlert(ed))) toast('err','แจ้ง Telegram ยังไม่สำเร็จ ระบบจะลองส่งให้เองเมื่อเปิดแอปครั้งหน้า');
+    refreshFromCloud();
+  } finally { _heBusy=false; if(btn){ btn.disabled=false; btn.textContent='✓ บันทึกการแก้ไข'; } }
 }
 
 // ==================== ส่งไม่ครบ — หักค่าเที่ยว 50% (ใช้ร่วม Step2 + หน้ารายละเอียด) ====================
