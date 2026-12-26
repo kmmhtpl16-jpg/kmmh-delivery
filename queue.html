@@ -85,6 +85,11 @@
   .favchip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #f0b9a6;color:#9a3412;border-radius:20px;padding:7px 11px;font-size:13px;font-weight:700;cursor:pointer;margin:5px 6px 0 0}
   .favx{display:inline-flex;font-size:10px;color:#c2410c;background:#ffe4d5;border-radius:50%;width:17px;height:17px;align-items:center;justify-content:center}
 </style>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="(min-width:1024px)">
+<link rel="stylesheet" href="pc.css?v=133">
+<script>try{if(matchMedia('(min-width:1024px)').matches)document.documentElement.classList.add('pc')}catch(e){}</script>
+<script src="rights.js?v=133" defer></script>
+<script src="pc.js?v=133" defer></script>
 </head>
 <body>
 <div class="wrap">
@@ -92,7 +97,7 @@
     <button onclick="location.href='index.html'" title="กลับแอปหลัก" style="flex:none;background:transparent;color:var(--t1);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer">←</button>
     <div style="flex:1;min-width:0">
       <h1>🚚 ระบบจองคิวส่งสินค้า</h1>
-      <div class="sub">เชื่อมระบบจริง · ซิงค์ทุกเครื่อง · v3.3 · 🔔 จองคิว</div>
+      <div class="sub">เชื่อมระบบจริง · ซิงค์ทุกเครื่อง · v3.4 · 🔔 จองคิว</div>
     </div>
     <button onclick="go('Book')" style="flex:none;background:#fff0eb;color:#c94f1e;border:1px solid #c94f1e;border-radius:9px;padding:9px 12px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap">+ จองคิว</button>
   </div>
@@ -792,7 +797,7 @@ function editBillErrText(res){
     dup_booking:'เลขบิลใหม่นี้มีอยู่แล้วในคิวจอง (ใบที่ยังไม่ยกเลิก)',
     dup_delivery:'เลขบิลใหม่นี้มีอยู่แล้วในแอปจัดส่ง',
     stale:'มีคนแก้บิลนี้ไปก่อนแล้ว (ตอนนี้เป็น '+(res.current||'-')+') — หน้าจะโหลดข้อมูลใหม่ ลองอีกครั้ง',
-    same:'เลขใหม่เหมือนเลขเดิม',
+    same:'เลขใหม่เหมือนเลขเดิม', right_off:'เจ้าของปิดสิทธิ์แก้เลขบิลของแอดมินไว้ (ใช้ได้เฉพาะ PIN เจ้าของ)',
     need_reason_or_photo:'ต้องใส่เหตุผล หรือแนบรูปหลักฐาน อย่างน้อย 1 อย่าง', bad_reason:'เหตุผลยาวเกิน 200 ตัวอักษร', bad_photo:'รูปหลักฐานยังขึ้นระบบไม่สำเร็จ ลองแนบใหม่', too_many_photos:'แนบรูปได้ไม่เกิน 5 รูป',
     cancelled:'บิลที่ยกเลิกแล้ว แก้เลขไม่ได้',
     not_found:'ไม่พบบิลนี้ในระบบ',

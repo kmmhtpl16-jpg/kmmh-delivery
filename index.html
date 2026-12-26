@@ -174,6 +174,10 @@ textarea{min-height:72px;resize:vertical}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<link rel="stylesheet" href="pc.css?v=133">
+<script>try{if(matchMedia('(min-width:1024px)').matches)document.documentElement.classList.add('pc')}catch(e){}</script>
+<script src="rights.js?v=133" defer></script>
+<script src="pc.js?v=133" defer></script>
 </head>
 <body>
 
@@ -788,7 +792,7 @@ textarea{min-height:72px;resize:vertical}
     <div>
       <div class="ph-title">🔒 แอดมิน<span> บิลที่ยกเลิก</span></div>
       <div class="ph-sub" id="adminRoleBadge">กรุณายืนยันตัวตน</div>
-      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.32</div>
+      <div class="ph-sub" style="opacity:.55;margin-top:2px">เวอร์ชัน v1.33</div>
     </div>
     <button onclick="adminSwitchRole()" style="background:var(--card2);border:0.5px solid var(--border2);border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t2);font-family:'Sarabun',sans-serif">🔑 เปลี่ยน</button>
   </div>
@@ -1838,7 +1842,11 @@ function payParts(r){
 }
 
 // Convert DB row → app record
+/* v1.33: ตัดอักขระที่ทำให้ข้อความกลายเป็นโค้ดบนหน้าเว็บ (ชื่อ เลขบิล เวลา พิกัด ลิงก์รูป ไม่มีเหตุให้มี < > " ') · ปลายทาง/หมายเหตุ เก็บครบ แล้วแปลงตอนแสดงแทน */
+function cln(s){ return typeof s==='string' ? s.replace(/[<>"'`]/g,'') : (Array.isArray(s) ? s.map(cln) : s); }
 function dbToRec(row){
+  row = Object.assign({}, row);
+  ['date','bill','car','driver','helpers','phone','device_id','delivery_type','penalty_type','gps_out','gps_arrival','time_out','time_arrival','photos_before','photos_after','status','approved_by','cancelled_by','last_edited_by'].forEach(function(k){ row[k]=cln(row[k]); });
   return {
     id: row.id, date: row.date, bill: row.bill, car: row.car,
     driver: row.driver, helpers: row.helpers||[],
@@ -2248,6 +2256,7 @@ async function startApp(){
   checkDraftOnLoad();
   try{ renderDeviceCard(); }catch(e){}
   scheduleDailySummary(); // Telegram daily summary at 17:00
+  window._appReady=true; document.dispatchEvent(new Event('appready'));   // v1.33: เมนูซ้าย (pc.js) + สิทธิ์แอดมิน (rights.js) เริ่มทำงานต่อจากตรงนี้
   // Load fuel from cloud
   if(db) loadFuelFromCloud();
   // 🔁 ลองอัปรูปที่ค้าง base64 (อัปไม่ขึ้นเที่ยวก่อน) อัตโนมัติเมื่อเปิดแอป
@@ -3170,7 +3179,7 @@ function updateTripBanner(){
   var c=document.getElementById('tripCount'); if(c) c.textContent=tripBills.length;
   var l=document.getElementById('tripBillList');
   if(l) l.innerHTML = tripBills.map(function(b){
-    return '• '+b.bill+(b.dest?' → '+b.dest:'')+' <span style="color:var(--green);font-weight:700">฿'+Math.round(b.tripTotal||0)+'</span>';
+    return '• '+escH(b.bill)+(b.dest?' → '+escH(b.dest):'')+' <span style="color:var(--green);font-weight:700">฿'+Math.round(b.tripTotal||0)+'</span>';
   }).join('<br>');
 }
 
@@ -4097,7 +4106,7 @@ function renderHistory(){
     html+='<div class="hist-item '+((delivTypeOf(r)!=='klang'&&(r.brickOn||r.crane||r.labor))?'special':'')+'" onclick="showDetail('+r.id+')">'
       +'<div class="hi-top"><div style="display:flex;align-items:center;gap:6px"><div class="hi-bill">'+r.bill+'</div>'+(r.status==='pending'?'<span style="font-size:11px;font-weight:700;color:var(--red);background:var(--red-bg);padding:2px 7px;border-radius:10px">รออนุมัติ</span>':'')
       +(heList(r.id).length?'<span style="font-size:11px;font-weight:700;color:var(--amber);background:var(--amber-bg);padding:2px 7px;border-radius:10px;margin-left:2px">✏️ '+heLabel(r.id)+'</span>':r.lastEditedAt?'<span style="font-size:11px;font-weight:600;color:var(--amber);background:var(--amber-bg);padding:2px 7px;border-radius:10px;margin-left:2px">✏️ แก้ไขแล้ว</span>':'')+'</div><div class="hi-date">'+r.date+histTimes(r)+'</div></div>'
-      +'<div class="hi-mid">👤 '+team+(r.dest?' · 📍 '+r.dest:'')+'</div>'
+      +'<div class="hi-mid">👤 '+team+(r.dest?' · 📍 '+escH(r.dest):'')+'</div>'
       +'<div class="hi-bottom">'
       +'<span class="badge '+typeBadge+'">'+typeLabel+'</span> '
       +'<span class="badge '+carBadge+'">'+carShort+'</span>'
@@ -4190,14 +4199,14 @@ function showDetail(id){
   html += row('รถ', carShort);
   html += row('คนขับ', r.driver+' (฿'+Math.round(r.driverTotal||0)+')');
   (r.helpers||[]).forEach(function(h){ html += row('ผู้ช่วย', h+' (฿'+Math.round(r.helperTotal||0)+')'); });
-  if(r.dest) html += row('ปลายทาง', r.dest);
+  if(r.dest) html += row('ปลายทาง', escH(r.dest));
   html += heDetailHtml(r.id);
   html += '<div style="display:flex;justify-content:space-between;padding:8px 0;font-size:16px">'
     +'<span style="color:var(--t2)">ค่าเที่ยวรวม</span>'
     +'<strong style="color:var(--green)">฿'+Math.round(r.tripTotal||0).toLocaleString()+'</strong></div>';
   if(r.incomplete){
     html += '<div style="background:var(--amber-bg);border:0.5px solid #fac775;border-radius:8px;padding:10px;font-size:13px;color:var(--amber);margin:6px 0">'
-      +'🚧 <strong>'+penaltyLabel(r)+' — หักค่าเที่ยว 50%</strong> (฿'+Math.round((r.tripTotal||0)*2).toLocaleString()+' → ฿'+Math.round(r.tripTotal||0).toLocaleString()+')<br>📝 '+(r.incompleteReason||'-')+'</div>';
+      +'🚧 <strong>'+penaltyLabel(r)+' — หักค่าเที่ยว 50%</strong> (฿'+Math.round((r.tripTotal||0)*2).toLocaleString()+' → ฿'+Math.round(r.tripTotal||0).toLocaleString()+')<br>📝 '+escH(r.incompleteReason||'-')+'</div>';
   }
   if(r.brickOn||r.crane||r.labor){
     html += '<div style="background:var(--amber-bg);border-radius:8px;padding:10px;font-size:13px;color:var(--amber);margin:6px 0">⭐ '
@@ -4226,7 +4235,7 @@ function showDetail(id){
     html += '</div>';
   }
   if(r.note){
-    html += '<div style="background:var(--card2);border-radius:8px;padding:10px;color:var(--t2);font-size:13px;margin:6px 0">'+r.note+'</div>';
+    html += '<div style="background:var(--card2);border-radius:8px;padding:10px;color:var(--t2);font-size:13px;margin:6px 0">'+escH(r.note)+'</div>';
   }
   if(allPh.length){
     html += '<div style="margin:8px 0"><div style="font-size:12px;color:var(--t2);margin-bottom:8px">📷 รูปถ่าย ('+allPh.length+' รูป) — ก่อน '+(r.photosBefore?r.photosBefore.length:0)+' / หลัง '+(r.photosAfter?r.photosAfter.length:0)+'</div>'
@@ -4733,6 +4742,7 @@ function editOtherChanged(r){
 function heErr(d){
   var m={
     bad_pin:'❌ PIN ไม่ถูก (ต้องเป็น PIN แอดมินจัดส่ง หรือ PIN เจ้าของ)',
+    right_off:'⛔ เจ้าของปิดสิทธิ์นี้ไว้ ยังไม่ได้บันทึก',
     bad_reason:'❌ เหตุผลยาวเกิน 200 ตัวอักษร',
     need_reason_or_photo:'❌ ต้องใส่เหตุผล (อย่างน้อย 3 ตัวอักษร) หรือแนบรูปหลักฐาน อย่างน้อย 1 อย่าง',
     bad_photo:'❌ รูปหลักฐานยังขึ้นระบบไม่สำเร็จ ยังไม่ได้บันทึก — ลองแนบใหม่',
@@ -5053,6 +5063,7 @@ async function loadFuelFromCloud(){
     if(res.error) throw res.error;
     if(res.data && Array.isArray(res.data)){
       var cloud = res.data.map(function(row){
+        row = Object.assign({}, row); ['date','car','driver','photo_pump','photo_mile'].forEach(function(k){ row[k]=cln(row[k]); });
         return {
           id: row.id, date: row.date, car: row.car, driver: row.driver||'',
           pricePerL: row.price_per_l, amount: row.amount, liters: row.liters,
@@ -5430,7 +5441,7 @@ function renderFuelPage(){
       +'<div style="display:flex;justify-content:space-between;align-items:flex-start">'
       +'<div>'
       +'<div style="font-size:13px;font-weight:700">'+sh+' · '+fuelThaiDate(r.date)+'</div>'
-      +'<div style="font-size:12px;color:var(--t2)">'+r.liters.toFixed(2)+' ลิตร · ฿'+r.pricePerL+'/ล.'+(r.note?' · '+r.note:'')+'</div>'
+      +'<div style="font-size:12px;color:var(--t2)">'+r.liters.toFixed(2)+' ลิตร · ฿'+r.pricePerL+'/ล.'+(r.note?' · '+escH(r.note):'')+'</div>'
       +(function(){var e=_fuelEco[r.id]||{};return e.kmPerL>0?'<div style="font-size:12px;color:var(--blue)">'
       +'📏 '+e.dist.toLocaleString()+' กม. · '+e.kmPerL.toFixed(2)+' กม./ลิตร · ฿'+e.costPerKm.toFixed(2)+'/กม.'
       +'</div>':'';})()
