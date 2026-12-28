@@ -57,19 +57,85 @@ function draw(){
     +f.map(function(x){ return '<button type="button" class="fv-top" data-fv="pick" data-id="'+esc(x.id)+'"><span>'+esc(x.customer)+' <i>'+esc(name(x))+'</i></span></button>'; }).join('')+'</div>';
 }
 function refresh(){
-  draw(); var t=type(), c=D[t]; if(off || (c && Date.now()-c.at<60000)) return;
-  load(t).then(draw,function(e){ if(e && e.code==='PGRST202' && !(D[t]||{}).favs){ off=true; draw(); } console.warn('fav',e); });
+  draw(); var t=type(), c=D[t]; if(!off) look(); if(off || (c && c.all && Date.now()-c.at<60000)) return;
+  load(t,true).then(function(){ draw(); look(); },function(e){ if(e && e.code==='PGRST202' && !(D[t]||{}).favs){ off=true; draw(); } console.warn('fav',e); });
 }
+function noteOf(){ var old=$('fNote').value.trim(), prev=P?P.note:''; return prev && (old===prev || old.slice(-prev.length-1)==='\n'+prev)?old.slice(0,-prev.length).trim():old; }   // หมายเหตุที่พิมพ์เอง ไม่รวมของโปรดที่เลือกไว้
 function pick(f,fav){
   $('fCustomer').value=f.customer||''; $('fPhone').value=f.phone||'';
-  var n=$('fNote'), old=n.value.trim(), prev=P?P.note:'', put='';                       // ข้อความที่พิมพ์เองไม่หาย · หมายเหตุของโปรดที่เลือกไว้ก่อนถูกแทน ไม่สะสม
-  if(prev && (old===prev || old.slice(-prev.length-1)==='\n'+prev)) old=old.slice(0,-prev.length).trim();
+  var n=$('fNote'), old=noteOf(), put='';                       // ข้อความที่พิมพ์เองไม่หาย · หมายเหตุของโปรดที่เลือกไว้ก่อนถูกแทน ไม่สะสม
   if(f.note && old.indexOf(f.note)<0){ put=f.note; old=old?old+'\n'+put:put; }
   n.value=old;
-  $('fDestLink').value=''; setDest({lat:+f.lat,lng:+f.lng},'ลูกค้าโปรด');
-  P={type:type(),fav:!!fav,note:put,title:f.site||f.customer,sub:(f.site?f.customer+' · ':'')+where(f)};
-  close(); draw(); var b=$('fBill'); if(b && !b.value) b.focus();
+  forget(); MP=false; LP=null; $('fDestLink').value=''; window.setDest({lat:+f.lat,lng:+f.lng},'ลูกค้าโปรด');
+  P={k:key(f.customer),ph:phones(f.phone),type:type(),fav:!!fav,note:put,title:f.site||f.customer,sub:(f.site?f.customer+' · ':'')+where(f)};
+  close(); draw(); look(); var b=$('fBill'); if(b && !b.value) b.focus();
 }
+/* ---------- ลูกค้าเก่า: พิมพ์ชื่อ/เบอร์เอง ก็ยึดหมุดหน้างานที่คนขับเคยส่งจริง (v3.6 · งานส่งลูกค้าเท่านั้น) ----------
+   หน้างานเดียว = ใช้ให้เลย · หลายหน้างาน = ให้เลือก · "หน้างานใหม่" = ใช้ลิงก์/หมุดที่ใส่เอง · จุดที่มีแต่หมุดใบจองไม่เอามาใช้ */
+var LP=null, MP=false, frz=false;   // frz = กำลังบันทึก ห้ามสลับหมุด
+// LP = ผลอ่านลิงก์ล่าสุด (ลิงก์ย่อหน้าเดิมไม่ถามซ้ำ) · MP = ปักหมุดเองไว้แล้ว
+var H=null, setDest0=window.setDest, parse0=window.parseDestLink;   // H = {k:ตัวเทียบลูกค้า, L:หน้างานเก่า, s:หน้างานที่ใช้ | 'new' | null, man:พนักงานเลือกเอง, more:โชว์ครบ}
+function key(s){ return String(s||'').toLowerCase().replace(/บริษัท|บรัษัท|ห้างหุ้นส่วน|จำกัด|บจก|หจก/g,'').replace(/[^0-9a-z\u0E01-\u0E3A\u0E40-\u0E4E\u0E50-\u0E59]/g,'').replace(/^ร้าน(?=.)/,''); }   // = delivery_fav_key ในฐาน
+function phones(s){ return (String(s||'').match(/0[\d\- ]{7,12}\d/g)||[]).map(function(x){ return x.replace(/\D/g,''); }).filter(function(x){ return x.length>=9 && x.length<=10; }); }
+function sites(k,ph){
+  var c=D.deliver||{}, o=[], strong=false;
+  function put(r,ks){
+    var p=phones(r.phone).some(function(x){ return ph.indexOf(x)>=0; }); if(!p && !(k && ks.indexOf(k)>=0)) return;
+    if(p) strong=true; if(!o.some(function(x){ return km(x,r)<=0.2; })) o.push(r);
+  }
+  (c.favs||[]).forEach(function(f){ if(f.n) put(f,(f.names||[]).concat(f.k)); });
+  (c.all||[]).forEach(function(r){ if(r.sent) put(r,[r.k]); });
+  return {L:o.sort(function(a,b){ return (b.n||0)-(a.n||0); }),strong:strong};
+}
+function freeze(v){ frz=v; $('pageBook').inert=v; }   // ระหว่างบันทึก แก้ช่องไม่ได้ ชื่อกับหมุดจึงไม่ปนกัน
+function undo(){ if(H && H.s && H.s!=='new'){ H.s=null; pendingDest=null; var b=$('fDestBtn'); b.classList.remove('has'); b.textContent='🗺️ หรือปักหมุดบนแผนที่เอง'; window.parseDestLink(); if(!pendingDest && LP && LP.v && LP.v===$('fDestLink').value) window.setDest(LP.ll,'จากลิงก์'); } }
+function forget(){ undo(); H=null; oldBar(); }
+function useOld(f){ H.s=f; window.setDest({lat:+f.lat,lng:+f.lng},'หน้างานเดิม'); oldBar(); }
+/* เลือกจากรายชื่อไว้ แล้วแก้จนทั้งชื่อและเบอร์ไม่ใช่รายเดิม = เลิกใช้หมุดและหมายเหตุของรายเดิม (แก้อย่างเดียว เช่น เปลี่ยนเบอร์ผู้รับ ยังคงไว้) */
+function left(){
+  if(!P || frz || key($('fCustomer').value)===P.k) return; var ph=phones($('fPhone').value); if(P.ph.some(function(x){ return ph.indexOf(x)>=0; })) return;
+  $('fNote').value=noteOf(); P=null; if(!MP){ pendingDest=null; var b=$('fDestBtn'); b.classList.remove('has'); b.textContent='🗺️ หรือปักหมุดบนแผนที่เอง'; window.parseDestLink(); } draw();
+}
+function look(){
+  left();
+  var k=key($('fCustomer').value), ph=phones($('fPhone').value), id=k+'|'+ph.join()+'|'+((D.deliver||{}).arq||0);   // arq เปลี่ยนเมื่อโหลดประวัติชุดใหม่
+  if(frz) return;
+  if(off || P || type()!=='deliver' || k==='คุณ1'&&!ph.length || !(k||ph.length)){ if(H) forget(); return; }
+  if(H && H.id===id) return;
+  var r=sites(k,ph), was=H && H.s, sm=H && (k===H.k || !k || !H.k);   // sm = ยังเป็นลูกค้าชื่อเดิม
+  if(!r.L.length){ if(H && D.deliver && D.deliver.all) forget(); return; }
+  if(H && H.man && was && was!=='new' && sm){   // พนักงานเลือกเองและยังเป็นชื่อเดิม = คงไว้ · ระบบเลือกให้เอง = คิดใหม่ทุกครั้งที่ข้อมูลเปลี่ยน
+    var same=r.L.filter(function(x){ return km(x,was)<=0.2; })[0]; if(same){ H={id:id,k:k,L:r.L,s:null,man:true,more:H.more}; useOld(same); return; } }
+  undo(); H={id:id,k:k,L:r.L,s:MP||(was==='new'&&sm)?'new':null,more:false};
+  if(!H.s && r.L.length===1 && (r.strong || (!ph.length && !pendingDest && !$('fDestLink').value.trim()))) useOld(r.L[0]); else oldBar();
+}
+function oldBar(){
+  var b=$('oldBar'); if(!b) return; if(!H){ b.innerHTML=''; return; }
+  var L=H.more?H.L:H.L.slice(0,4); if(H.s && H.s!=='new' && L.indexOf(H.s)<0) L=L.concat(H.s);
+  var it=function(on,a,i,t,s){ return '<button type="button" role="radio" aria-checked="'+on+'" data-old="'+a+'" data-i="'+i+'"><i></i><span><b>'+esc(t)+'</b>'+(s?'<small>'+esc(s)+'</small>':'')+'</span></button>'; };
+  b.innerHTML='<div class="fv-old'+(H.s?'':' ask')+'" role="radiogroup" aria-label="หน้างานของลูกค้าเก่า"><h4>'+(H.s?'ลูกค้าเก่า ใช้หมุดที่เคยส่งจริง':'ลูกค้าเก่า ส่งหน้างานไหน')+'</h4>'
+    +L.map(function(f){ return it(H.s===f,'use',H.L.indexOf(f),name(f),line(f)); }).join('')
+    +(H.L.length>L.length?'<button type="button" class="fv-link" data-old="more">ดูอีก '+(H.L.length-L.length)+' หน้างาน</button>':'')
+    +it(H.s==='new','new',-1,'หน้างานใหม่','วางลิงก์หรือปักหมุดที่ช่องปลายทาง')+'</div>';
+}
+(function(){
+  var b=document.createElement('div'); b.id='oldBar'; $('fPhone').insertAdjacentElement('afterend',b);
+  b.addEventListener('click',function(e){ var x=e.target.closest('[data-old]'); if(!x || !H) return; var a=x.dataset.old;
+    if(a==='more'){ H.more=true; oldBar(); } else if(a==='new'){ if(H.s!=='new'){ undo(); H.s='new'; oldBar(); } } else { H.man=true; useOld(H.L[+x.dataset.i]); } });
+  var tm; ['fCustomer','fPhone'].forEach(function(i){ $(i).addEventListener('input',function(){ clearTimeout(tm); tm=setTimeout(look,250); }); });
+})();
+/* ปักหมุดเองบนแผนที่ = ตั้งใจใช้จุดนั้น · ลิงก์ไม่ทับหน้างานเดิมที่เลือกอยู่ */
+var MAN={'จากแผนที่':1,'ตำแหน่งตอนนี้':1}, OWN={'ลูกค้าโปรด':1,'หน้างานเดิม':1};   // เรียกผ่าน window เสมอ เพื่อให้แผนที่เล็กบนจอคอม (pc.js) ขยับตาม
+window.setDest=function(ll,src){
+  if(OWN[src]){ setDest0(ll,src); return; }
+  if(frz) return;   // กำลังบันทึก ลิงก์ที่มาช้าไม่เปลี่ยนหมุดของใบนี้
+  if(!MAN[src] && MP){ LP={v:$('fDestLink').value,ll:ll}; return; }   // ปักเองแล้ว ลิงก์ที่คลายเสร็จทีหลังไม่ทับ
+  MP=!!MAN[src]; if(!MP) LP={v:$('fDestLink').value,ll:ll};
+  if(H && MP){ H.s='new'; setDest0(ll,src); oldBar(); return; }
+  if(H && H.s && H.s!=='new'){ useOld(H.s); return; }
+  setDest0(ll,src);
+};
+window.parseDestLink=function(){ MP=false; parse0.apply(this,arguments); if(H && H.s && H.s!=='new') useOld(H.s); };
 /* ---------- หน้าเลือกลูกค้า ---------- */
 function screen(){ if(S) return; S=document.createElement('div'); S.className='fv-scr'; S.setAttribute('role','dialog'); S.setAttribute('aria-modal','true'); S.setAttribute('aria-label','ลูกค้าโปรด'); document.body.appendChild(S); document.body.style.overflow='hidden'; S.addEventListener('click',click); S.addEventListener('input',function(e){ if(e.target.id==='fvQ') rows(); }); }
 function killMap(){ if(em){ em.remove(); em=null; } }
@@ -198,14 +264,15 @@ var sb=window.saveBooking, saving=false, K=null, want0=false;
 /* หน้าเดิมเรียกตอนสร้างใบจอง ก่อนล้างช่อง: จำว่าใบนี้ให้เก็บโปรดไหม แล้วล้างติ๊กพร้อมช่องอื่น (ใบถัดไปที่เริ่มกรอกระหว่างรอส่งจึงไม่ปนกัน) */
 function booked(b){
   var tick=$('favSave'), e=$('favSite'); K={b:b,want:want0 && tick.checked && !!b.customer,site:e.value.trim()};
-  P=null; tick.checked=false; e.value=''; e.hidden=true; draw();
+  freeze(false); P=null; H=null; MP=false; LP=null; oldBar(); tick.checked=false; e.value=''; e.hidden=true; draw();
 }
 window.saveBooking=async function(){
   if(saving) return; var tick=$('favSave');
   want0=!!(tick && tick.checked && !$('favSaveRow').hidden);   // ยึดตามตอนกดจอง
   if(want0 && !$('fCustomer').value.trim()){ alert('จะเก็บไว้ในลูกค้าโปรด ต้องใส่ชื่อลูกค้าก่อน'); return; }
-  saving=true; K=null; var r;
-  try{ r=await sb.apply(this,arguments); }finally{ saving=false; }
+  look(); if(H && !H.s){ alert('ลูกค้าเก่า: เลือกก่อนว่าส่งหน้างานเดิมจุดไหน หรือ “หน้างานใหม่”'); $('oldBar').scrollIntoView({block:'center'}); return; }
+  saving=true; K=null; freeze(true); var r;
+  try{ r=await sb.apply(this,arguments); }finally{ saving=false; freeze(false); }
   var k=K; K=null; if(!k || !(state.bookings||[]).some(function(b){ return b.id===k.b.id; })) return r;   // ไม่ได้สร้างใบ = ไม่เก็บ (เน็ตหลุด หน้าเดิมเก็บใบไว้ส่งซ้ำเอง)
   if(k.want){ try{ var e=await addFav(k.b.type||'deliver',{site:k.site,customer:k.b.customer,phone:k.b.phone,note:k.b.note,lat:k.b.lat,lng:k.b.lng}); toast(e?('จองแล้ว · '+(AE[e]||'เก็บในลูกค้าโปรดไม่สำเร็จ')):'เก็บในลูกค้าโปรดแล้ว'); }catch(x){ toast('จองแล้ว แต่เก็บในลูกค้าโปรดไม่สำเร็จ'); console.warn('fav',x); } }
   gen++; D={}; draw(); refresh(); return r;
